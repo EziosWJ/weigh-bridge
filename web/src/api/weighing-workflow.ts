@@ -52,10 +52,35 @@ export interface Operation { status: 'not_found' | 'committed' | 'rejected'; res
 export interface PlateSourceEvent { eventRecordId: number; cameraId: number; cameraName: string; receivedAt: string; recognizedAt: string; rawPlate?: string }
 export interface PlateCandidate { id: number; plate: string; sourceEvents: PlateSourceEvent[]; firstReceivedAt: string; lastReceivedAt: string; expiresAt: string }
 export interface PlateCandidatePage { items: PlateCandidate[]; nextCursor: string; serverTime: string }
+export interface WireMobileHold {
+  active: boolean;
+  mine: boolean;
+  id: number;
+  weighingId: number;
+  action: string;
+  status: string;
+  plate: string;
+  mobileAccount: string;
+  weightMilliTonne: number;
+  lockedAt?: string;
+  expiresAt?: string;
+  claimedAt?: string;
+  remainingSeconds: number;
+  claimElapsedSeconds: number;
+  claimExpired: boolean;
+  canForceRelease: boolean;
+}
+export interface WireMobileHoldRelease {
+  message: string;
+  reconciled: boolean;
+  warning?: string;
+}
 const base = '/api/weighing';
 export const workflowApi = {
   get: <T>(path: string) => http.get<T>(`${base}${path}`),
   post: <T>(path: string, body: unknown) => http.post<T>(`${base}${path}`, body),
+  mobileHold: (scale: string) => http.get<WireMobileHold>(`${base}/scales/${encodeURIComponent(scale)}/mobile-hold`),
+  releaseMobileHold: (scale: string, reason: string, operator: string) => http.post<WireMobileHoldRelease>(`${base}/scales/${encodeURIComponent(scale)}/mobile-hold/release`, { reason, operator }),
   active: (plate: string, scale?: string) => http.get<WireTask | null>(`${base}/tasks/active`, { query: { plate,scale } }),
   tripCandidates: (plate: string) => http.get<TripCandidateResult>(`${base}/trip-candidates`, { query: { plate } }),
   taskTripBasis: (id: string | number) => http.get<TaskTripBasis>(`${base}/tasks/${id}/trip-basis`),

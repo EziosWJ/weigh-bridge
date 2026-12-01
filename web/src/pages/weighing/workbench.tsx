@@ -10,12 +10,14 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/common/toast-store';
 import { isApiError } from '@/lib/api-error';
 import { Dialog, DialogOverlay, DialogContent, DialogHeader, DialogTitle, DialogClose, DialogBody, DialogFooter } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
 import { PlateInput } from './plate-input';
 import { normalizePlate, plateError, provinces } from '@/lib/weighing/plate';
 import { beijingDate, beijingTime } from '@/lib/weighing/query';
 import { useWeighingStore } from '@/store/weighing-store';
+import { useAuthStore } from '@/store/auth-store';
 import { weighingApi } from '@/api/weighing';
-import { workflowApi, task as taskView, type PlateCandidate, type WireTask } from '@/api/weighing-workflow';
+import { workflowApi, task as taskView, type PlateCandidate, type WireMobileHold, type WireTask } from '@/api/weighing-workflow';
 import type { ApiPageResult } from '@/types/api';
 import { taskStatusLabels, type PlateEvidence, type NetAdjustmentInput, type NetAdjustmentsInput, type TaskInput, type TransportTask, type WeightValues, type WeighingCommand, type WeighingState, type TripCandidate, type TripCandidateResult, type TaskTripBasis, type TaskTripCloudStatus, type TripDeduction } from '@/types/weighing';
 import { useTransportDirections } from '@/hooks/use-transport-directions';
@@ -84,6 +86,20 @@ function expectedWeights(records: TransportTask['records'], capture?: { weight: 
   }
 }
 
+function mobileHoldActionLabel(action: string) {
+  return action === 'second' ? '回磅' : '首磅';
+}
+
+function mobileHoldCountdown(hold: WireMobileHold, now: number, seenAt: number) {
+  const elapsedSinceSeen = Math.max(0, Math.floor((now - seenAt) / 1000));
+  if (hold.status === 'claimed') {
+    const elapsed = Math.max(0, hold.claimElapsedSeconds || 0) + elapsedSinceSeen;
+    return `厂端处理中 ${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒`;
+  }
+  const remaining = Math.max(0, (hold.remainingSeconds || 0) - elapsedSinceSeen);
+  return `剩余 ${Math.floor(remaining / 60)} 分 ${remaining % 60} 秒`;
+}
+
 export function WeighingWorkbenchPage() {
   const { ready, storageError, refresh } = useWeighingStore();
   if (!ready) return <><PageHeader title="称重工作台" /><p role="status">{storageError || '正在加载服务端资料与权限…'}</p>{storageError && <Button onClick={() => void refresh()}>重新加载</Button>}</>;
@@ -94,6 +110,7 @@ function WorkbenchContent() {
   const directionLabels = useTransportDirections();
   const navigate = useNavigate();
   const { data, dispatch, storageError, syncNotice, capabilities, busy, device } = useWeighingStore();
+  const userName = useAuthStore(state => state.user?.nickname || state.user?.username || '');
   const plateInput = useRef<HTMLInputElement>(null);
   const [plateValidation, setPlateValidation] = useState('');
   const [lookupError, setLookupError] = useState('');
@@ -123,6 +140,12 @@ function WorkbenchContent() {
   const [autoPrintNotice, setAutoPrintNotice] = useState('');
   const [checkingAutoPrint, setCheckingAutoPrint] = useState(false);
   const [success, setSuccess] = useState<{ taskId: string; stage: 'first' | 'second' } | null>(null);
+  const [mobileHold, setMobileHold] = useState<WireMobileHold | null>(null);
+  const [holdNow, setHoldNow] = useState(() => Date.now());
+  const [holdSeenAt, setHoldSeenAt] = useState(() => Date.now());
+  const [releaseOpen, setReleaseOpen] = useState(false);
+  const [releaseReason, setReleaseReason] = useState('');
+  const [releasingHold, setReleasingHold] = useState(false);
   const initialAgentPlate = device?.plate?.at && !device.plate.at.startsWith('0001') && !device.plate.failed ? normalizePlate(device.plate.candidate) : '';
   const [recognition, setRecognition] = useState<{ scenePlate: string; candidate?: string } | null>(initialAgentPlate ? { scenePlate: '', candidate: initialAgentPlate } : null);
   const [recognitionHint, setRecognitionHint] = useState(initialAgentPlate ? `识别候选 ${initialAgentPlate}，请人工核对` : '');
@@ -284,9 +307,10 @@ function WorkbenchContent() {
     !canUseParty ? businessPartyLabel : '',
   ].filter(Boolean) as string[] : [];
   const needsDayVerification = !!selected?.crossDayDoubt;
-  const conditionIssue = !capabilities?.permissionCodes.includes('weighing:confirm') ? '当前账号没有称重确认权限' : data.owner === 'other' ? '现场正在由其他会话占用，请操作员接管' : !data.config.online ? 'Agent 离线或重量数据已过期' : data.config.deviceError ? '设备异常，请恢复后重新采集' : !data.config.stable ? '重量未稳定，请等待设备稳定' : !Number.isFinite(data.config.weight) || data.config.weight <= 0 ? '等待有效上磅重量' : '';
+  const mobileHoldBlock = mobileHold?.active ? '手机端正在占用称重台，请等待释放或由主管强制释放' : '';
+  const conditionIssue = !capabilities?.permissionCodes.includes('weighing:confirm') ? '当前账号没有称重确认权限' : data.owner === 'other' ? '现场正在由其他会话占用，请操作员接管' : mobileHoldBlock ? mobileHoldBlock : !data.config.online ? 'Agent 离线或重量数据已过期' : data.config.deviceError ? '设备异常，请恢复后重新采集' : !data.config.stable ? '重量未稳定，请等待设备稳定' : !Number.isFinite(data.config.weight) || data.config.weight <= 0 ? '等待有效上磅重量' : '';
   const shouldVerifyDay = !conditionIssue && needsDayVerification;
-  const businessBlocked = !capabilities?.permissionCodes.includes('weighing:confirm') ? '当前账号没有称重确认权限' : data.owner === 'other' ? '现场正在由其他会话占用，请操作员接管' : needsDayVerification ? '请先核实跨天运输，再继续称重' : '';
+  const businessBlocked = !capabilities?.permissionCodes.includes('weighing:confirm') ? '当前账号没有称重确认权限' : data.owner === 'other' ? '现场正在由其他会话占用，请操作员接管' : mobileHoldBlock ? mobileHoldBlock : needsDayVerification ? '请先核实跨天运输，再继续称重' : '';
   const confirmedRecord = !awaitingResult ? successfulTask?.records.filter(record => record.stage === successfulStage).slice(-1)[0] : undefined;
   const firstCompletion = successfulStage === 'first' && confirmedRecord ? confirmedRecord : undefined;
   const sampleReady = data.sampleReady && data.capture?.plate === summaryPlate;
@@ -305,6 +329,58 @@ function WorkbenchContent() {
   const scaleCode = capabilities?.localScaleCode || params.get('scale') || '';
   const canConfirm = !!capabilities?.permissionCodes.includes('weighing:confirm');
   const canRead = !!capabilities?.permissionCodes.includes('weighing:read');
+  const canForceRelease = !!mobileHold?.canForceRelease && !!capabilities?.permissionCodes.includes('weighing:takeover');
+
+  useEffect(() => {
+    if (!scaleCode) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const loop = async () => {
+      try {
+        const hold = await workflowApi.mobileHold(scaleCode);
+        if (!stopped) {
+          setMobileHold(hold?.active ? hold : null);
+          setHoldSeenAt(Date.now());
+        }
+      } catch {
+        // A cloud outage must not stop local weighing; the server also fails
+        // open for the same reason. Hide the banner instead of blocking.
+        if (!stopped) setMobileHold(null);
+      }
+      if (!stopped) timer = setTimeout(loop, 2000);
+    };
+    void loop();
+    return () => { stopped = true; if (timer) clearTimeout(timer); };
+  }, [scaleCode]);
+
+  useEffect(() => {
+    if (!mobileHold?.active) return;
+    setHoldNow(Date.now());
+    const timer = setInterval(() => setHoldNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [mobileHold?.active, mobileHold?.id, mobileHold?.status]);
+
+  const releaseMobileHoldNow = async () => {
+    if (!mobileHold || releasingHold) return;
+    const reason = releaseReason.trim();
+    if (reason.length < 2) { toast.error({ title: '请填写强制释放原因' }); return; }
+    setReleasingHold(true);
+    try {
+      const result = await workflowApi.releaseMobileHold(scaleCode, reason, userName);
+      if (result?.warning) {
+        toast.warning({ title: result.message || '称重台已释放', description: result.warning, duration: 6500 });
+      } else {
+        toast.success({ title: result?.message || '已强制释放手机端占用' });
+      }
+      setReleaseOpen(false);
+      setReleaseReason('');
+      setMobileHold(null);
+    } catch (error) {
+      toast.error({ title: '强制释放失败', description: error instanceof Error ? error.message : '请稍后重试' });
+    } finally {
+      setReleasingHold(false);
+    }
+  };
   const [remoteWaiting, setRemoteWaiting] = useState<WaitingReturnTask[]>([]);
   const [waitingNow, setWaitingNow] = useState(() => Date.now());
   const canRegisterTemporaryParty = !!capabilities?.masterSyncBound && !tripLoading
@@ -865,6 +941,15 @@ function WorkbenchContent() {
 
   return <div className="workbench-body">
     {(storageError || syncNotice) && <div role="status" className="workbench-notice rounded-control border border-border bg-neutral-background px-4 py-2 text-sm">{syncNotice && <p>{syncNotice}</p>}{storageError && <p className="text-error">{storageError}</p>}</div>}
+    {mobileHold?.active && <section className={`workbench-mobile-hold is-${mobileHold.status === 'claimed' ? 'claimed' : 'held'}`} role="status" aria-live="polite">
+      <TriangleAlert className="workbench-mobile-hold__icon" aria-hidden />
+      <div className="workbench-mobile-hold__copy">
+        <strong>手机端占用称重台 · {mobileHoldActionLabel(mobileHold.action)}</strong>
+        <span>{mobileHold.plate || '手机端车辆'}{mobileHold.mobileAccount ? ` · ${mobileHold.mobileAccount}` : ''} · 锁定 {formatWeightValue(mobileHold.weightMilliTonne / 1000)} 吨</span>
+        <span className="workbench-mobile-hold__countdown">{mobileHoldCountdown(mobileHold, holdNow, holdSeenAt)}{mobileHold.status === 'claimed' && mobileHold.claimExpired ? ' · 已超时，可强制释放' : ''}</span>
+      </div>
+      {canForceRelease && <Button size="sm" variant="secondary" className="workbench-mobile-hold__release" onClick={() => { setReleaseReason(''); setReleaseOpen(true); }}>强制释放</Button>}
+    </section>}
     <div className={`weighing-station weighing-camera-${cameraSize}`}>
       <DeviceCameraPanel scaleCode={capabilities?.localScaleCode || params.get('scale') || ''} scenePlate={confirmedRecord?.capture?.plateEvidence?.scenePlate ?? recognition?.scenePlate ?? data.draftPlateEvidence?.scenePlate} size={cameraSize} onSizeChange={setCameraSize} capture={confirmedRecord?.capture ?? (sampleReady ? data.capture : undefined)} saved={!!confirmedRecord} />
       <div className="weighing-console">
@@ -1143,6 +1228,24 @@ function WorkbenchContent() {
         <DialogFooter className="workbench-business-footer">
           {taskInfo && <Link target="weighbridge-management" className="mr-auto text-sm text-primary hover:underline" to={`/weighing/tasks/${taskInfo.id}`}>查看任务详情与异常处置</Link>}
           <Button onClick={() => setBusinessOpen(false)}>关闭</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={releaseOpen} onOpenChange={open => { setReleaseOpen(open); if (!open) setReleaseReason(''); }}>
+      <DialogOverlay />
+      <DialogContent className="workbench-modal max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle>强制释放手机端称重台占用</DialogTitle>
+          <DialogClose />
+        </DialogHeader>
+        <DialogBody>
+          <p className="text-sm text-text-secondary">释放后手机端本次称重任务将终止，普通称重恢复使用。请填写现场原因，系统会保留记录。</p>
+          <Textarea className="mt-3" value={releaseReason} maxLength={200} placeholder="例如：司机离场，称重台长时间未释放" onChange={event => setReleaseReason(event.target.value)} />
+          {mobileHold?.status === 'claimed' && !mobileHold.claimExpired && <p className="mt-2 text-sm text-warning">厂端处理尚未超过 5 分钟，云端可能会拒绝提前释放。</p>}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => setReleaseOpen(false)}>取消</Button>
+          <Button disabled={releasingHold || releaseReason.trim().length < 2} aria-busy={releasingHold} onClick={() => void releaseMobileHoldNow()}>{releasingHold ? '正在释放…' : '确认强制释放'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

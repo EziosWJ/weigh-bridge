@@ -1,6 +1,9 @@
 package weighing
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 const (
 	MobileHandoffClaimed   = "claimed"
@@ -78,6 +81,7 @@ type mobileClaimResponse struct {
 
 type mobileResultRequest struct {
 	Token                  string    `json:"token"`
+	WeighingID             int64     `json:"weighingId,omitempty"`
 	SiteCode               string    `json:"siteCode"`
 	ScaleCode              string    `json:"scaleCode"`
 	Action                 string    `json:"action"`
@@ -97,6 +101,73 @@ type mobileTerminateRequest struct {
 	SiteCode      string `json:"siteCode"`
 	FactoryTaskNo string `json:"factoryTaskNo"`
 	Reason        string `json:"reason"`
+}
+
+// MobileAdmissionResult is the factory-side confirmation after scanning the
+// permanent admission QR. It proves the account and plate are on site but does
+// not hold the scale.
+type MobileAdmissionResult struct {
+	Plate         string    `json:"plate"`
+	PartyCode     string    `json:"partyCode"`
+	PartyName     string    `json:"partyName"`
+	MobileAccount string    `json:"mobileAccount"`
+	SiteCode      string    `json:"siteCode"`
+	ScaleCode     string    `json:"scaleCode"`
+	AdmittedAt    time.Time `json:"admittedAt"`
+	Message       string    `json:"message"`
+}
+
+// MobileScaleHold is the cloud-owned exclusive hold on one scale. The factory
+// workstation displays it and blocks normal D12 weighing while it is active.
+type MobileScaleHold struct {
+	Active              bool       `json:"active"`
+	Mine                bool       `json:"mine"`
+	ID                  int64      `json:"id"`
+	WeighingID          int64      `json:"weighingId"`
+	Action              string     `json:"action"`
+	Status              string     `json:"status"`
+	Plate               string     `json:"plate"`
+	MobileAccount       string     `json:"mobileAccount"`
+	WeightMilliTonne    int64      `json:"weightMilliTonne"`
+	LockedAt            *time.Time `json:"lockedAt,omitempty"`
+	ExpiresAt           *time.Time `json:"expiresAt,omitempty"`
+	ClaimedAt           *time.Time `json:"claimedAt,omitempty"`
+	RemainingSeconds    int64      `json:"remainingSeconds"`
+	ClaimElapsedSeconds int64      `json:"claimElapsedSeconds"`
+	ClaimExpired        bool       `json:"claimExpired"`
+	CanForceRelease     bool       `json:"canForceRelease"`
+}
+
+func (h MobileScaleHold) BlockMessage() string {
+	minutes := h.RemainingSeconds / 60
+	seconds := h.RemainingSeconds % 60
+	action := "称重"
+	if h.Action == "first" {
+		action = "首磅"
+	} else if h.Action == "second" {
+		action = "回磅"
+	}
+	plate := h.Plate
+	if plate == "" {
+		plate = "手机端车辆"
+	}
+	if h.Status == "claimed" {
+		return fmt.Sprintf("手机端%s处理中（%s），请等待云同步结果或由主管强制释放", action, plate)
+	}
+	if h.RemainingSeconds <= 0 {
+		return fmt.Sprintf("称重台使用中（%s），请稍后再试", plate)
+	}
+	return fmt.Sprintf("称重台使用中，%s%s，剩余 %d 分 %d 秒", plate, action, minutes, seconds)
+}
+
+type MobileHoldReleaseResult struct {
+	Message    string `json:"message"`
+	Reconciled bool   `json:"reconciled"`
+	Warning    string `json:"warning,omitempty"`
+}
+
+type mobileHoldEnvelope struct {
+	Hold *MobileScaleHold `json:"hold"`
 }
 
 type MobileHandoffScanInput struct {

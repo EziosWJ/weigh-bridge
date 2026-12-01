@@ -275,7 +275,7 @@ func (r *runner) handleFrame(ctx context.Context, cfg scannerConfig, raw string)
 	if code == "" {
 		return
 	}
-	if !strings.HasPrefix(code, "fc-handoff:") {
+	if !strings.HasPrefix(code, "fc-handoff:") && !strings.HasPrefix(code, "fc-admit:") {
 		r.recordFailure("忽略非手机二维码内容：" + mask(code))
 		return
 	}

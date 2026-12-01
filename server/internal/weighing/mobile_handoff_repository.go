@@ -18,6 +18,19 @@ func (r *Repository) MobileHandoff(ctx context.Context, handoffID int64, action 
 	return &row, err
 }
 
+// MobileHandoffByWeighing finds the latest local record for a cloud weighing.
+// A completed row is preferred because a newer QR refresh must not hide an
+// already-created factory task during forced-release reconciliation.
+func (r *Repository) MobileHandoffByWeighing(ctx context.Context, weighingID int64, action string) (*MobileHandoff, error) {
+	var row MobileHandoff
+	err := r.db.WithContext(ctx).Where("weighing_id = ? AND action = ?", weighingID, action).
+		Order("CASE WHEN status = 'completed' THEN 0 ELSE 1 END, id DESC").Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &row, err
+}
+
 func (r *Repository) SaveMobileHandoff(ctx context.Context, row *MobileHandoff) error {
 	now := time.Now().UTC()
 	row.UpdatedAt = now

@@ -1,6 +1,8 @@
 package weighing
 
 import (
+	"strings"
+
 	"github.com/EziosWJ/weighbridge/server/internal/agentbridge"
 	"github.com/EziosWJ/weighbridge/server/internal/auth"
 	"github.com/EziosWJ/weighbridge/server/internal/rbac"
@@ -14,6 +16,8 @@ func registerWorkflowRoutes(router gin.IRouter, h *Handler) {
 	router.GET("/scales/:code/session", read, h.session)
 	router.GET("/scales/:code/device-detail", read, h.deviceState)
 	router.GET("/scales/:code/camera-preview", read, h.cameraPreview)
+	router.GET("/scales/:code/mobile-hold", read, h.mobileHold)
+	router.POST("/scales/:code/mobile-hold/release", rbac.RequirePermission(h.permissions, "weighing:takeover"), h.releaseMobileHold)
 	router.POST("/plate-confirmations", confirm, h.confirmPlateRecognition)
 	router.GET("/trip-candidates", read, h.tripCandidates)
 	router.GET("/tasks/:id/trip-basis", read, h.taskTripBasis)
@@ -50,6 +54,44 @@ func registerWorkflowRoutes(router gin.IRouter, h *Handler) {
 func (h *Handler) session(c *gin.Context) {
 	v, e := h.service.Session(c, c.Param("code"))
 	writeResult(c, v, e)
+}
+
+// mobileHold godoc
+// @Summary 手机端称重台占用状态
+// @Tags 称重业务
+// @Security BearerAuth
+// @Param code path string true "地磅编码"
+// @Success 200 {object} HTTPEnvelope[MobileScaleHold]
+// @Router /api/weighing/scales/{code}/mobile-hold [get]
+func (h *Handler) mobileHold(c *gin.Context) {
+	value, err := h.service.MobileScaleHold(c, c.Param("code"))
+	if err == nil && value == nil {
+		value = &MobileScaleHold{}
+	}
+	writeResult(c, value, err)
+}
+
+type mobileHoldReleaseInput struct {
+	Reason   string `json:"reason"`
+	Operator string `json:"operator"`
+}
+
+// releaseMobileHold godoc
+// @Summary 主管强制释放手机端称重台占用
+// @Tags 称重业务
+// @Security BearerAuth
+// @Param code path string true "地磅编码"
+// @Param request body mobileHoldReleaseInput true "强制释放原因和操作员"
+// @Success 200 {object} HTTPEnvelope[any]
+// @Router /api/weighing/scales/{code}/mobile-hold/release [post]
+func (h *Handler) releaseMobileHold(c *gin.Context) {
+	var in mobileHoldReleaseInput
+	if c.ShouldBindJSON(&in) != nil || len(strings.TrimSpace(in.Reason)) < 2 {
+		writeResult(c, nil, ErrInvalid)
+		return
+	}
+	value, err := h.service.ReleaseMobileScaleHold(c, c.Param("code"), in.Reason, in.Operator)
+	writeResult(c, value, err)
 }
 
 // changeSession godoc

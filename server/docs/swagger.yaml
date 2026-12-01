@@ -1232,6 +1232,15 @@ definitions:
       message:
         type: string
     type: object
+  weighing.HTTPEnvelope-weighing_MobileScaleHold:
+    properties:
+      code:
+        type: integer
+      data:
+        $ref: '#/definitions/weighing.MobileScaleHold'
+      message:
+        type: string
+    type: object
   weighing.HTTPEnvelope-weighing_Operation:
     properties:
       code:
@@ -1484,6 +1493,41 @@ definitions:
     properties:
       code:
         type: string
+    type: object
+  weighing.MobileScaleHold:
+    properties:
+      action:
+        type: string
+      active:
+        type: boolean
+      canForceRelease:
+        type: boolean
+      claimElapsedSeconds:
+        type: integer
+      claimExpired:
+        type: boolean
+      claimedAt:
+        type: string
+      expiresAt:
+        type: string
+      id:
+        type: integer
+      lockedAt:
+        type: string
+      mine:
+        type: boolean
+      mobileAccount:
+        type: string
+      plate:
+        type: string
+      remainingSeconds:
+        type: integer
+      status:
+        type: string
+      weighingId:
+        type: integer
+      weightMilliTonne:
+        type: integer
     type: object
   weighing.NetAdjustmentInput:
     properties:
@@ -2333,6 +2377,13 @@ definitions:
       taskId:
         type: integer
       weight:
+        type: string
+    type: object
+  weighing.mobileHoldReleaseInput:
+    properties:
+      operator:
+        type: string
+      reason:
         type: string
     type: object
   weighing.plateCandidateResponse:
@@ -5535,6 +5586,48 @@ paths:
       summary: 厂内匿名读取地磅实时重量
       tags:
       - 称重设备
+  /api/weighing/scales/{code}/mobile-hold:
+    get:
+      parameters:
+      - description: 地磅编码
+        in: path
+        name: code
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/weighing.HTTPEnvelope-weighing_MobileScaleHold'
+      security:
+      - BearerAuth: []
+      summary: 手机端称重台占用状态
+      tags:
+      - 称重业务
+  /api/weighing/scales/{code}/mobile-hold/release:
+    post:
+      parameters:
+      - description: 地磅编码
+        in: path
+        name: code
+        required: true
+        type: string
+      - description: 强制释放原因和操作员
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/weighing.mobileHoldReleaseInput'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/weighing.HTTPEnvelope-any'
+      security:
+      - BearerAuth: []
+      summary: 主管强制释放手机端称重台占用
+      tags:
+      - 称重业务
   /api/weighing/scales/{id}/session:
     get:
       parameters:

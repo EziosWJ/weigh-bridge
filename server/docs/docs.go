@@ -5161,6 +5161,75 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/weighing/scales/{code}/mobile-hold": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "称重业务"
+                ],
+                "summary": "手机端称重台占用状态",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "地磅编码",
+                        "name": "code",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/weighing.HTTPEnvelope-weighing_MobileScaleHold"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/weighing/scales/{code}/mobile-hold/release": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "称重业务"
+                ],
+                "summary": "主管强制释放手机端称重台占用",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "地磅编码",
+                        "name": "code",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "强制释放原因和操作员",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/weighing.mobileHoldReleaseInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/weighing.HTTPEnvelope-any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/weighing/scales/{id}/session": {
             "get": {
                 "security": [
@@ -8284,6 +8353,20 @@ const docTemplate = `{
                 }
             }
         },
+        "weighing.HTTPEnvelope-weighing_MobileScaleHold": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer"
+                },
+                "data": {
+                    "$ref": "#/definitions/weighing.MobileScaleHold"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
         "weighing.HTTPEnvelope-weighing_Operation": {
             "type": "object",
             "properties": {
@@ -8666,6 +8749,59 @@ const docTemplate = `{
             "properties": {
                 "code": {
                     "type": "string"
+                }
+            }
+        },
+        "weighing.MobileScaleHold": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "active": {
+                    "type": "boolean"
+                },
+                "canForceRelease": {
+                    "type": "boolean"
+                },
+                "claimElapsedSeconds": {
+                    "type": "integer"
+                },
+                "claimExpired": {
+                    "type": "boolean"
+                },
+                "claimedAt": {
+                    "type": "string"
+                },
+                "expiresAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "lockedAt": {
+                    "type": "string"
+                },
+                "mine": {
+                    "type": "boolean"
+                },
+                "mobileAccount": {
+                    "type": "string"
+                },
+                "plate": {
+                    "type": "string"
+                },
+                "remainingSeconds": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "weighingId": {
+                    "type": "integer"
+                },
+                "weightMilliTonne": {
+                    "type": "integer"
                 }
             }
         },
@@ -9947,6 +10083,17 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "weight": {
+                    "type": "string"
+                }
+            }
+        },
+        "weighing.mobileHoldReleaseInput": {
+            "type": "object",
+            "properties": {
+                "operator": {
+                    "type": "string"
+                },
+                "reason": {
                     "type": "string"
                 }
             }

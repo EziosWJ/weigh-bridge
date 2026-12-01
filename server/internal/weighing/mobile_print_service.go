@@ -286,5 +286,8 @@ func (s *Service) ScanMobileCode(ctx context.Context, code, source, device strin
 	if strings.HasPrefix(strings.TrimSpace(code), "fc-print:") {
 		return s.ScanMobilePrintFrom(ctx, code, source, device, e)
 	}
+	if strings.HasPrefix(strings.TrimSpace(code), "fc-admit:") {
+		return s.ScanAdmission(ctx, code, source, device, e)
+	}
 	return s.ScanMobileHandoffFrom(ctx, code, source, device, e)
 }

@@ -13,6 +13,139 @@ import (
 	"github.com/EziosWJ/weighbridge/server/internal/localsite"
 )
 
+// ScanAdmission validates a permanent admission QR at the factory scanner. It
+// only records that the account/vehicle is on site; the scale is not held.
+func (s *Service) ScanAdmission(ctx context.Context, code, source, device string, e audit.Event) (MobileAdmissionResult, error) {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		source = "operator"
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(code), "fc-admit:"))
+	if token == "" || token == strings.TrimSpace(code) {
+		return MobileAdmissionResult{}, ErrInvalid
+	}
+	local, err := s.LocalStatus(ctx)
+	if err != nil {
+		return MobileAdmissionResult{}, err
+	}
+	if !local.Configured || local.SiteCode == "" || local.ScaleCode == "" {
+		return MobileAdmissionResult{}, fmt.Errorf("本厂身份未配置")
+	}
+	result, err := s.claimMobileAdmission(ctx, token, local.SiteCode, local.ScaleCode)
+	if err != nil {
+		return MobileAdmissionResult{}, err
+	}
+	if result.SiteCode != local.SiteCode || result.ScaleCode != local.ScaleCode {
+		return MobileAdmissionResult{}, RejectionError("称重二维码不属于当前厂区或地磅")
+	}
+	account := mobileActorName(result.MobileAccount)
+	result.Message = fmt.Sprintf("称重二维码扫描成功：%s %s", result.Plate, account)
+	return result, nil
+}
+
+// MobileScaleHold exposes the cloud-owned exclusive hold to the factory
+// workstation. A cloud outage returns an error; callers that guard local
+// weighing deliberately fail open so internet loss does not block the factory.
+func (s *Service) MobileScaleHold(ctx context.Context, scaleCode string) (*MobileScaleHold, error) {
+	local, err := s.LocalStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !local.Configured || local.SiteCode == "" || local.ScaleCode == "" {
+		return nil, nil
+	}
+	if scaleCode != "" && scaleCode != local.ScaleCode {
+		return nil, ErrInvalid
+	}
+	return s.fetchMobileHold(ctx, local.SiteCode, local.ScaleCode)
+}
+
+func (s *Service) ReleaseMobileScaleHold(ctx context.Context, scaleCode, reason, operator string) (MobileHoldReleaseResult, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return MobileHoldReleaseResult{}, ErrInvalid
+	}
+	local, err := s.LocalStatus(ctx)
+	if err != nil {
+		return MobileHoldReleaseResult{}, err
+	}
+	if !local.Configured || local.SiteCode == "" || local.ScaleCode == "" {
+		return MobileHoldReleaseResult{}, fmt.Errorf("本厂身份未配置")
+	}
+	if scaleCode != "" && scaleCode != local.ScaleCode {
+		return MobileHoldReleaseResult{}, ErrInvalid
+	}
+	hold, err := s.fetchMobileHold(ctx, local.SiteCode, local.ScaleCode)
+	if err != nil {
+		return MobileHoldReleaseResult{}, err
+	}
+	if hold != nil && hold.Status == "claimed" && !hold.ClaimExpired {
+		remaining := hold.RemainingSeconds
+		if remaining < 0 {
+			remaining = 0
+		}
+		return MobileHoldReleaseResult{}, RejectionError(fmt.Sprintf("厂端处理尚未超时，剩余 %d 分 %d 秒后可强制释放", remaining/60, remaining%60))
+	}
+	result := MobileHoldReleaseResult{Message: "称重台已释放，厂端待回磅任务保留"}
+	var warning string
+	// Before freeing the lease, push an already-created factory task/ticket back
+	// to the cloud. A completed local handoff means the factory task exists; the
+	// cloud result path will keep that business record instead of terminating it.
+	if hold != nil && hold.WeighingID > 0 {
+		if repo, ok := s.store.(*Repository); ok {
+			row, findErr := repo.MobileHandoffByWeighing(ctx, hold.WeighingID, hold.Action)
+			if findErr != nil {
+				warning = "读取厂端交接记录失败：" + findErr.Error()
+			} else if row != nil && row.Status == MobileHandoffCompleted {
+				localResult := decodeMobileResult(row.Result)
+				if localResult.Status == "first_recorded" || localResult.Status == "completed" {
+					in := mobileResultRequest{
+						WeighingID: hold.WeighingID, SiteCode: local.SiteCode, ScaleCode: local.ScaleCode,
+						Action: hold.Action, Status: localResult.Status,
+						FactoryTaskNo: localResult.TaskNo, FactoryTicketNo: localResult.TicketNo,
+						FirstWeightMilliTonne:  int64(localResult.FirstWeight),
+						SecondWeightMilliTonne: int64(localResult.SecondWeight),
+						NetMilliTonne:          int64(localResult.Net),
+						CaptureStatus:          localResult.CaptureStatus, Message: localResult.Message,
+					}
+					if localResult.FirstAt != nil {
+						in.FirstAt = *localResult.FirstAt
+					}
+					if localResult.SecondAt != nil {
+						in.SecondAt = *localResult.SecondAt
+					}
+					if reconcileErr := s.reconcileMobileResult(ctx, in); reconcileErr != nil {
+						warning = "厂端结果补传失败：" + reconcileErr.Error()
+					} else {
+						result.Reconciled = true
+						result.Message = "称重台已释放，厂端结果已补回云端"
+					}
+				}
+			}
+		}
+	}
+	if err := s.releaseMobileHold(ctx, local.SiteCode, local.ScaleCode, reason, strings.TrimSpace(operator)); err != nil {
+		return result, err
+	}
+	if warning != "" {
+		result.Message = "称重台已释放，但厂端任务结果未补回云端"
+		result.Warning = warning
+	}
+	return result, nil
+}
+
+func (s *Service) blockOnMobileHold(ctx context.Context, scaleCode string) error {
+	hold, err := s.MobileScaleHold(ctx, scaleCode)
+	if err != nil {
+		// Local weighing stays autonomous when the cloud is unreachable.
+		return nil
+	}
+	if hold == nil || !hold.Active {
+		return nil
+	}
+	return RejectionError(hold.BlockMessage())
+}
+
 // ScanMobileHandoff validates a cloud QR, records the mobile-locked weight with
 // a fresh factory camera capture, and reports the result back to the cloud. The
 // normal D12 Capture/Confirm flow is deliberately not reused: the QR snapshot

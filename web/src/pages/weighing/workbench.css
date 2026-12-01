@@ -95,6 +95,24 @@
 .workbench-content { min-width: 0; padding: 12px; }
 .workbench-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .workbench-notice { border-left: 3px solid var(--color-warning); overflow-wrap: anywhere; }
+.workbench-mobile-hold {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  color: #8a4b12;
+  background: #fff8eb;
+  border: 1px solid #f2c98f;
+  border-left: 4px solid #d97706;
+  border-radius: 10px;
+}
+.workbench-mobile-hold.is-claimed { color: #7c3a12; background: #fff3e6; border-color: #efb27a; }
+.workbench-mobile-hold__icon { flex: none; width: 20px; height: 20px; }
+.workbench-mobile-hold__copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.workbench-mobile-hold__copy strong { font-size: 14px; font-weight: 650; }
+.workbench-mobile-hold__copy span { font-size: 13px; color: #8a6a48; overflow-wrap: anywhere; }
+.workbench-mobile-hold__countdown { font-variant-numeric: tabular-nums; font-weight: 600; color: #9a5b16 !important; }
+.workbench-mobile-hold__release { flex: none; }
 .weighing-station { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .weighing-camera, .weighing-console { min-width: 0; }
 
