@@ -613,7 +613,7 @@ func (r *Repository) command(ctx context.Context, key, action string, payload an
 			if err := tx.First(&task, result.TaskID).Error; err != nil {
 				return err
 			}
-			if task.Status == "awaiting_second" || (task.Status == "terminated" && action == "task.terminate") || (task.Status == "completed" && result.TicketID > 0 && (action == "second.confirm" || action == "task.manual-return")) {
+			if task.Status == "awaiting_second" || (task.Status == "terminated" && action == "task.terminate") || (task.Status == "completed" && result.TicketID > 0 && (action == "second.confirm" || action == "mobile.second.confirm" || action == "task.manual-return")) {
 				if err := enqueueTaskSync(tx, task, name); err != nil {
 					return err
 				}

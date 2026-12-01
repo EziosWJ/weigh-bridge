@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/EziosWJ/weighbridge/server/internal/audit"
+	"github.com/EziosWJ/weighbridge/server/internal/camera"
 	"github.com/EziosWJ/weighbridge/server/internal/localsite"
 )
 
-// ScanMobileHandoff validates a cloud QR, captures the factory weight/photos,
-// reuses the normal factory first/second commands, and reports the result back
-// to the cloud. The one-time cloud handoff id is the idempotency key.
+// ScanMobileHandoff validates a cloud QR, records the mobile-locked weight with
+// a fresh factory camera capture, and reports the result back to the cloud. The
+// normal D12 Capture/Confirm flow is deliberately not reused: the QR snapshot
+// is the business weight for mobile_scan tickets.
 func (s *Service) ScanMobileHandoff(ctx context.Context, code string, e audit.Event) (MobileHandoffResult, error) {
 	return s.scanMobileHandoff(ctx, code, "operator", "", e)
 }
@@ -117,7 +119,7 @@ func (s *Service) scanMobileHandoff(ctx context.Context, code, source, device st
 		_, _ = s.ChangeSession(context.WithoutCancel(ctx), local.ScaleCode, "release", sessionInput, e)
 	}()
 
-	result, err := s.captureMobileHandoff(ctx, repo, local, claim, row, sessionInput, e)
+	result, err := s.confirmMobileHandoff(ctx, repo, local, claim, sessionInput, e)
 	if err != nil {
 		failure := failedMobileResult(claim, mobileHandoffMessage(err))
 		s.finishMobileFailure(ctx, repo, token, local, claim, row, failure)
@@ -155,18 +157,19 @@ type mobileCaptureResult struct {
 	secondRecordID *int64
 }
 
-func (s *Service) captureMobileHandoff(ctx context.Context, repo *Repository, local localsite.Status, claim mobileClaimResponse, row *MobileHandoff, sessionInput SessionInput, e audit.Event) (mobileCaptureResult, error) {
+func (s *Service) confirmMobileHandoff(ctx context.Context, repo *Repository, local localsite.Status, claim mobileClaimResponse, sessionInput SessionInput, e audit.Event) (mobileCaptureResult, error) {
 	requestID := fmt.Sprintf("mobile-%d-%s", claim.HandoffID, claim.Action)
-	if claim.Action == "first" {
-		return s.captureMobileFirst(ctx, repo, local, claim, sessionInput, e, requestID)
+	switch claim.Action {
+	case "first":
+		return s.confirmMobileFirst(ctx, repo, local, claim, sessionInput, e, requestID)
+	case "second":
+		return s.confirmMobileSecond(ctx, repo, local, claim, sessionInput, e, requestID)
+	default:
+		return mobileCaptureResult{}, ErrInvalid
 	}
-	if claim.Action == "second" {
-		return s.captureMobileSecond(ctx, repo, local, claim, sessionInput, e, requestID)
-	}
-	return mobileCaptureResult{}, ErrInvalid
 }
 
-func (s *Service) captureMobileFirst(ctx context.Context, repo *Repository, local localsite.Status, claim mobileClaimResponse, sessionInput SessionInput, e audit.Event, requestID string) (mobileCaptureResult, error) {
+func (s *Service) confirmMobileFirst(ctx context.Context, repo *Repository, local localsite.Status, claim mobileClaimResponse, sessionInput SessionInput, e audit.Event, requestID string) (mobileCaptureResult, error) {
 	if existing, err := s.ActiveTask(ctx, claim.Plate); err != nil {
 		return mobileCaptureResult{}, err
 	} else if existing != nil {
@@ -180,15 +183,21 @@ func (s *Service) captureMobileFirst(ctx context.Context, repo *Repository, loca
 	if err != nil {
 		return mobileCaptureResult{}, RejectionError("厂端未同步客户资料，请先同步总部资料")
 	}
-	business := BusinessInput{Plate: claim.Plate, Direction: "outbound", MaterialID: materialID, PartyID: partyID}
-	capture, err := s.Capture(ctx, CaptureInput{ScaleCode: local.ScaleCode, SessionInput: sessionInput, Business: business}, e)
+	weight, weighedAt, err := mobileLockedValue(claim, "first")
 	if err != nil {
 		return mobileCaptureResult{}, err
 	}
-	checks := Checks{Plate: true, Business: true, Weight: true, Evidence: true, FullyOnScale: true}
-	confirmation, err := s.ConfirmFirst(ctx, ConfirmationInput{
-		CaptureInput: CaptureInput{ScaleCode: local.ScaleCode, SessionInput: sessionInput, Business: business},
-		RequestID:    requestID, SampleID: capture.ID, EntryType: "mobile_scan", Checks: checks,
+	evidence, err := s.captureMobileEvidence(ctx, local, claim, "first", weight, weighedAt)
+	if err != nil {
+		return mobileCaptureResult{}, err
+	}
+	business := BusinessInput{Plate: claim.Plate, Direction: "outbound", MaterialID: materialID, PartyID: partyID}
+	confirmation, err := repo.ConfirmMobileFirst(ctx, MobileConfirmInput{
+		ScaleCode: local.ScaleCode, ClientID: sessionInput.ClientID,
+		Reason: sessionInput.Reason, SessionToken: sessionInput.SessionToken,
+		RequestID: requestID, HandoffID: claim.HandoffID, Business: business,
+		Weight: weight, WeighedAt: weighedAt,
+		Evidence: evidence.Evidence, PlateEvidence: evidence.PlateEvidence,
 	}, e)
 	if err != nil {
 		return mobileCaptureResult{}, err
@@ -197,35 +206,35 @@ func (s *Service) captureMobileFirst(ctx context.Context, repo *Repository, loca
 	if err != nil {
 		return mobileCaptureResult{}, err
 	}
-	firstWeight := capture.Weight
-	firstAt := capture.CapturedAt
-	if len(task.Records) > 0 {
-		firstWeight = task.Records[0].Weight
-		firstAt = task.Records[0].CapturedAt
-	}
+	firstAt := weighedAt
 	firstID := confirmation.RecordID
 	result := MobileHandoffResult{
 		HandoffID: claim.HandoffID, WeighingID: claim.WeighingID, Action: "first",
-		Status: "first_recorded", TaskNo: task.TaskNo, FirstWeight: firstWeight,
-		FirstAt: &firstAt, CaptureStatus: captureStatus(capture), Message: "",
+		Status: "first_recorded", TaskNo: task.TaskNo, FirstWeight: weight,
+		FirstAt: &firstAt, CaptureStatus: evidence.ImageStatus, Message: evidence.Message,
 	}
 	return mobileCaptureResult{MobileHandoffResult: result, taskID: &confirmation.TaskID, firstRecordID: &firstID}, nil
 }
 
-func (s *Service) captureMobileSecond(ctx context.Context, repo *Repository, local localsite.Status, claim mobileClaimResponse, sessionInput SessionInput, e audit.Event, requestID string) (mobileCaptureResult, error) {
+func (s *Service) confirmMobileSecond(ctx context.Context, repo *Repository, local localsite.Status, claim mobileClaimResponse, sessionInput SessionInput, e audit.Event, requestID string) (mobileCaptureResult, error) {
 	task, err := s.mobileTask(ctx, repo, claim)
 	if err != nil {
 		return mobileCaptureResult{}, err
 	}
-	capture, err := s.Capture(ctx, CaptureInput{ScaleCode: local.ScaleCode, SessionInput: sessionInput, TaskID: &task.ID}, e)
+	weight, weighedAt, err := mobileLockedValue(claim, "second")
 	if err != nil {
 		return mobileCaptureResult{}, err
 	}
-	checks := Checks{Plate: true, Business: true, Weight: true, Evidence: true, FullyOnScale: true}
-	confirmation, err := s.ConfirmSecond(ctx, task.ID, ConfirmationInput{
-		CaptureInput: CaptureInput{ScaleCode: local.ScaleCode, SessionInput: sessionInput},
-		RequestID:    requestID, SampleID: capture.ID, Version: task.Version,
-		EntryType: "mobile_scan", Checks: checks,
+	evidence, err := s.captureMobileEvidence(ctx, local, claim, "second", weight, weighedAt)
+	if err != nil {
+		return mobileCaptureResult{}, err
+	}
+	confirmation, err := repo.ConfirmMobileSecond(ctx, task.ID, MobileConfirmInput{
+		ScaleCode: local.ScaleCode, ClientID: sessionInput.ClientID,
+		Reason: sessionInput.Reason, SessionToken: sessionInput.SessionToken,
+		RequestID: requestID, HandoffID: claim.HandoffID,
+		Weight: weight, WeighedAt: weighedAt,
+		Evidence: evidence.Evidence, PlateEvidence: evidence.PlateEvidence,
 	}, e)
 	if err != nil {
 		return mobileCaptureResult{}, err
@@ -247,9 +256,131 @@ func (s *Service) captureMobileSecond(ctx context.Context, repo *Repository, loc
 		Status: "completed", TaskNo: task.TaskNo, TicketNo: ticket.TicketNo,
 		FirstWeight: ticket.Basis[0].Weight, SecondWeight: ticket.Basis[1].Weight,
 		Net: ticket.FinalNet, FirstAt: &firstAt, SecondAt: &secondAt,
-		CaptureStatus: captureStatus(capture), Message: "",
+		CaptureStatus: evidence.ImageStatus, Message: evidence.Message,
 	}
 	return mobileCaptureResult{MobileHandoffResult: result, taskID: &taskID, ticketID: &ticketID, firstRecordID: task.CurrentFirstRecordID, secondRecordID: &secondID}, nil
+}
+
+type mobileEvidence struct {
+	Evidence      JSON
+	PlateEvidence JSON
+	ImageStatus   string
+	Message       string
+}
+
+// mobileLockDifferenceWarnMilliTonne is the default operator prompt threshold
+// when the factory D12 reading differs from the mobile-locked value. It never
+// blocks the handoff; the locked value remains authoritative.
+const mobileLockDifferenceWarnMilliTonne = 20
+
+func mobileLockedValue(claim mobileClaimResponse, action string) (Tonnes, time.Time, error) {
+	switch action {
+	case "first":
+		if claim.FirstWeightMilliTonne <= 0 || claim.FirstAt.IsZero() {
+			return 0, time.Time{}, RejectionError("二维码缺少首磅锁定重量")
+		}
+		return Tonnes(claim.FirstWeightMilliTonne), claim.FirstAt, nil
+	case "second":
+		if claim.SecondWeightMilliTonne <= 0 || claim.SecondAt == nil || claim.SecondAt.IsZero() {
+			return 0, time.Time{}, RejectionError("二维码缺少回磅锁定重量")
+		}
+		return Tonnes(claim.SecondWeightMilliTonne), *claim.SecondAt, nil
+	default:
+		return 0, time.Time{}, ErrInvalid
+	}
+}
+
+// captureMobileEvidence freezes the factory photos and records the D12 reading
+// only as cross-check evidence. It does not create a Sample and never makes the
+// instrument value the business weight.
+func (s *Service) captureMobileEvidence(ctx context.Context, local localsite.Status, claim mobileClaimResponse, action string, weight Tonnes, weighedAt time.Time) (mobileEvidence, error) {
+	if err := s.masterSyncReady(ctx); err != nil {
+		return mobileEvidence{}, err
+	}
+	release, err := s.maintenance.enter()
+	if err != nil {
+		return mobileEvidence{}, err
+	}
+	defer release()
+	if s.camera == nil {
+		return mobileEvidence{}, RejectionError("厂端相机未配置")
+	}
+	policy, err := s.CapturePolicy(ctx)
+	if err != nil {
+		return mobileEvidence{}, err
+	}
+	plan, err := s.camera.Plan(ctx, local.ScaleCode, fmt.Sprintf("mobile-%d-%s", claim.HandoffID, action), policy.Required)
+	if err != nil {
+		return mobileEvidence{}, err
+	}
+	if policy.Required && len(plan.Cameras) == 0 {
+		return mobileEvidence{}, ErrCaptureCameraRequired
+	}
+	outcome, err := s.camera.Capture(ctx, plan)
+	if err != nil {
+		return mobileEvidence{}, RejectionError("厂端抓拍失败：" + err.Error())
+	}
+	if !outcome.Success {
+		return mobileEvidence{}, RejectionError("厂端抓拍未满足策略")
+	}
+	now := time.Now().UTC()
+	imageStatus := captureImageStatus(plan, outcome)
+	deviceWeight := Tonnes(0)
+	deviceAvailable := false
+	if s.devices != nil {
+		state := s.devices.State(local.ScaleCode)
+		if state.Online && state.DeviceOK && state.Weight > 0 {
+			deviceWeight = state.Weight
+			deviceAvailable = true
+		}
+	}
+	difference := Tonnes(0)
+	warning := ""
+	if deviceAvailable {
+		difference = weight - deviceWeight
+		if difference < 0 {
+			difference = -difference
+		}
+		if difference >= mobileLockDifferenceWarnMilliTonne {
+			warning = fmt.Sprintf("扫码时地磅读数 %s 吨，与手机锁定值 %s 吨相差 %s 吨；已按锁定值建单。", deviceWeight, weight, difference)
+		}
+	}
+	plateEvidence := snapshot(map[string]any{"source": "manual", "candidate": "", "confirmedPlate": claim.Plate, "at": now, "observedAt": ""})
+	fields := map[string]any{
+		"captureRequired":       policy.Required,
+		"capturePolicyRevision": policy.Revision,
+		"imageStatus":           imageStatus,
+		"imageError":            firstCaptureFailure(outcome.Failures),
+		"source":                "mobile_scan",
+		"images":                outcome.Images,
+		"at":                    weighedAt,
+		"receivedAt":            now,
+		"weight":                weight,
+		"weightSource":          mobileLockedSource,
+		"lockedWeight":          weight,
+		"lockedAt":              weighedAt,
+		"plate":                 claim.Plate,
+		"plateEvidence":         json.RawMessage(plateEvidence),
+		"mobileHandoffId":       claim.HandoffID,
+		"mobileWeighingId":      claim.WeighingID,
+		"cameraConfigVersion":   plan.ConfigVersion,
+		"failures":              outcome.Failures,
+	}
+	if deviceAvailable {
+		fields["deviceWeight"] = deviceWeight
+		fields["deviceDifference"] = difference
+	}
+	if warning != "" {
+		fields["differenceWarning"] = warning
+	}
+	return mobileEvidence{Evidence: snapshot(fields), PlateEvidence: plateEvidence, ImageStatus: imageStatus, Message: warning}, nil
+}
+
+func firstCaptureFailure(failures []camera.CaptureFailure) string {
+	if len(failures) == 0 {
+		return ""
+	}
+	return failures[0].Message
 }
 
 func (s *Service) recoverMobileHandoff(ctx context.Context, repo *Repository, claim mobileClaimResponse, row *MobileHandoff) (MobileHandoffResult, bool) {
@@ -303,6 +434,7 @@ func firstResultFromTask(claim mobileClaimResponse, task TaskDetail) MobileHando
 		HandoffID: claim.HandoffID, WeighingID: claim.WeighingID, Action: "first",
 		Status: "first_recorded", TaskNo: task.TaskNo, FirstWeight: weight,
 		FirstAt: &at, CaptureStatus: captureStatusFromEvidence(task.Records),
+		Message: evidenceWarning(task.Records),
 	}
 }
 
@@ -318,6 +450,7 @@ func secondResultFromTicket(claim mobileClaimResponse, task Task, ticket TicketV
 		FirstWeight: ticket.Basis[0].Weight, SecondWeight: ticket.Basis[1].Weight,
 		Net: ticket.FinalNet, FirstAt: &firstAt, SecondAt: &secondAt,
 		CaptureStatus: captureStatusFromEvidence(ticket.Basis),
+		Message:       evidenceWarning(ticket.Basis),
 	}
 }
 
@@ -337,6 +470,17 @@ func captureStatusFromEvidenceJSON(raw JSON) string {
 		return "unknown"
 	}
 	return evidence.ImageStatus
+}
+
+func evidenceWarning(records []WeighRecord) string {
+	if len(records) == 0 {
+		return ""
+	}
+	var evidence struct {
+		DifferenceWarning string `json:"differenceWarning"`
+	}
+	_ = json.Unmarshal(records[len(records)-1].Evidence, &evidence)
+	return evidence.DifferenceWarning
 }
 
 func (s *Service) mobileTask(ctx context.Context, repo *Repository, claim mobileClaimResponse) (*Task, error) {
@@ -406,17 +550,6 @@ func decodeMobileResult(raw JSON) MobileHandoffResult {
 	var result MobileHandoffResult
 	_ = json.Unmarshal(raw, &result)
 	return result
-}
-
-func captureStatus(sample Sample) string {
-	var evidence struct {
-		ImageStatus string `json:"imageStatus"`
-	}
-	_ = json.Unmarshal(sample.Evidence, &evidence)
-	if evidence.ImageStatus == "" {
-		return "unknown"
-	}
-	return evidence.ImageStatus
 }
 
 func mobileHandoffMessage(err error) string {

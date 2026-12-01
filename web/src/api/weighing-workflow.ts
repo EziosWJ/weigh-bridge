@@ -9,7 +9,7 @@ export interface WireRecord {
   replacesRecordId: number | null; retainedRecordId: number | null; reason: string;
   evidence: Omit<CaptureSnapshot, 'weight'> & { weight: string };
   plateEvidence: PlateEvidence;
-  source?: 'collected' | 'manual';
+  source?: 'collected' | 'manual' | 'mobile_locked';
 }
 export interface WireTask {
   siteCode: string; scaleCode: string; mode?: string; id: number; taskNo: string; version: number; business: WireBusiness;
@@ -80,7 +80,7 @@ export function record(row: WireRecord): WeighRecord {
   return {
     id: String(row.id), stage: row.stage, kind: row.kind,
     weight: capture.weight, at: row.confirmedAt, capturedAt: row.capturedAt,
-    source: row.source === 'manual' ? 'manual' : 'collected', actor: row.actorName,
+    source: row.source === 'manual' ? 'manual' : row.source === 'mobile_locked' ? 'mobile_locked' : 'collected', actor: row.actorName,
     evidence: row.source === 'manual' ? 'manual' : row.evidence?.source ?? 'agent', capture,
     replaces: row.replacesRecordId == null ? undefined : String(row.replacesRecordId),
     retainedRecordId: row.retainedRecordId == null ? undefined : String(row.retainedRecordId),

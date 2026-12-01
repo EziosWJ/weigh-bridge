@@ -18,8 +18,8 @@ export type TaskInput = Pick<BusinessInfo, 'plate' | 'direction' | 'materialId' 
 export type CameraPreset = 'front' | 'rear';
 export interface PlateEvidence { source: 'agent' | 'simulated' | 'manual' | 'server'; scenePlate?: string; candidate?: string; confirmedPlate: string; at: string; observedAt?: string; confirmationId?: number; sourceEventRecordIds?: number[]; corrected?: boolean; sourceEvents?: { eventRecordId: number; cameraId: number; cameraName: string; recognizedAt: string; receivedAt: string; rawPlate?: string }[] }
 export interface CaptureFailure { cameraId: number; cameraPublicId?: string; cameraName: string; code: string; message: string }
-export interface CaptureSnapshot { captureRequired?: boolean; capturePolicyRevision?: string; imageStatus?: 'complete' | 'disabled' | 'capture_failed' | 'upload_failed'; imageError?: string; stage?: 'first' | 'second'; plateEvidence?: PlateEvidence; id: string; preset?: CameraPreset; imageSrc?: string; source?: 'agent' | 'simulated' | 'server'; images?: DeviceImage[]; failures?: CaptureFailure[]; cameraConfigVersion?: number; cameraLabel?: string; at: string; weight: number; sourceWeightKg?: number; plate?: string }
-export interface WeighRecord { actor?: string; role?: OperatorRole; retainedRecordId?: string; id: string; stage: 'first' | 'second'; kind: 'gross' | 'tare'; weight: number; sourceWeightKg?: number; at: string; capturedAt?: string; source?: 'collected' | 'manual'; evidence: 'agent' | 'simulated' | 'server' | 'manual'; capture?: CaptureSnapshot; replaces?: string; reason?: string }
+export interface CaptureSnapshot { captureRequired?: boolean; capturePolicyRevision?: string; imageStatus?: 'complete' | 'disabled' | 'capture_failed' | 'upload_failed'; imageError?: string; stage?: 'first' | 'second'; plateEvidence?: PlateEvidence; id: string; preset?: CameraPreset; imageSrc?: string; source?: 'agent' | 'simulated' | 'server' | 'mobile_scan'; images?: DeviceImage[]; failures?: CaptureFailure[]; cameraConfigVersion?: number; cameraLabel?: string; at: string; weight: number; sourceWeightKg?: number; plate?: string }
+export interface WeighRecord { actor?: string; role?: OperatorRole; retainedRecordId?: string; id: string; stage: 'first' | 'second'; kind: 'gross' | 'tare'; weight: number; sourceWeightKg?: number; at: string; capturedAt?: string; source?: 'collected' | 'manual' | 'mobile_locked'; evidence: 'agent' | 'simulated' | 'server' | 'manual' | 'mobile_scan'; capture?: CaptureSnapshot; replaces?: string; reason?: string }
 export interface HistoryEntry { ticketId?: string; actor?: string; at: string; role?: OperatorRole; action: string; reason?: string }
 export interface TransportTask extends BusinessInfo { siteCode?:string;scaleCode?:string; taskNo?: string; version?: number; id: string; createdAt: string; status: TaskStatus; records: WeighRecord[]; history: HistoryEntry[]; verifiedDate?: string; crossDayDoubt?: boolean; example?: boolean }
 export type PrintStatus = 'unprinted' | 'failed' | 'unknown' | 'printed';
@@ -107,10 +107,13 @@ export const taskStatusLabels: Record<TaskStatus, string> = { first: '待首次�
 export const printStatusLabels: Record<PrintStatus, string> = { unprinted: '未发起打印', failed: '明确失败未出纸', unknown: '待核实', printed: '已打印' };
 
 export function weighingSourceLabel(entryType?: string, firstSource?: string, secondSource?: string): string | undefined {
-  if (entryType === 'mobile_scan') return '手机扫码';
+  if (entryType === 'mobile_scan') {
+    return firstSource === 'mobile_locked' || secondSource === 'mobile_locked' ? '手机扫码（手机锁定）' : '手机扫码';
+  }
   if (entryType === 'mobile_direct') return '手机直出';
   if (entryType === 'manual_supplement' || firstSource === 'manual') return '人工补单';
   if (secondSource === 'manual') return '人工补录回磅';
+  if (firstSource === 'mobile_locked' || secondSource === 'mobile_locked') return '手机锁定';
   if (firstSource === 'collected' || secondSource === 'collected') return '设备称重';
   return undefined;
 }

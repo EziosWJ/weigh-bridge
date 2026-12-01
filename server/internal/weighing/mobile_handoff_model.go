@@ -38,7 +38,8 @@ type MobileHandoff struct {
 func (MobileHandoff) TableName() string { return "wb_mobile_handoff" }
 
 // MobileHandoffResult is returned to the scanner and stored in the local
-// handoff row. Weights are the factory-captured values, not phone previews.
+// handoff row. Weights are the mobile-locked values carried by the cloud QR,
+// not a later factory D12 reading.
 type MobileHandoffResult struct {
 	HandoffID     int64      `json:"handoffId"`
 	WeighingID    int64      `json:"weighingId"`
@@ -56,21 +57,23 @@ type MobileHandoffResult struct {
 }
 
 type mobileClaimResponse struct {
-	HandoffID             int64     `json:"handoffId"`
-	WeighingID            int64     `json:"weighingId"`
-	Action                string    `json:"action"`
-	Status                string    `json:"status"`
-	Plate                 string    `json:"plate"`
-	PartyCode             string    `json:"partyCode"`
-	PartyName             string    `json:"partyName"`
-	MaterialCode          string    `json:"materialCode"`
-	MobileAccount         string    `json:"mobileAccount"`
-	SiteCode              string    `json:"siteCode"`
-	ScaleCode             string    `json:"scaleCode"`
-	FactoryTaskNo         string    `json:"factoryTaskNo,omitempty"`
-	FirstWeightMilliTonne int64     `json:"firstWeightMilliTonne,omitempty"`
-	FirstAt               time.Time `json:"firstAt,omitempty"`
-	ExpiresAt             time.Time `json:"expiresAt"`
+	HandoffID              int64      `json:"handoffId"`
+	WeighingID             int64      `json:"weighingId"`
+	Action                 string     `json:"action"`
+	Status                 string     `json:"status"`
+	Plate                  string     `json:"plate"`
+	PartyCode              string     `json:"partyCode"`
+	PartyName              string     `json:"partyName"`
+	MaterialCode           string     `json:"materialCode"`
+	MobileAccount          string     `json:"mobileAccount"`
+	SiteCode               string     `json:"siteCode"`
+	ScaleCode              string     `json:"scaleCode"`
+	FactoryTaskNo          string     `json:"factoryTaskNo,omitempty"`
+	FirstWeightMilliTonne  int64      `json:"firstWeightMilliTonne,omitempty"`
+	FirstAt                time.Time  `json:"firstAt,omitempty"`
+	SecondWeightMilliTonne int64      `json:"secondWeightMilliTonne,omitempty"`
+	SecondAt               *time.Time `json:"secondAt,omitempty"`
+	ExpiresAt              time.Time  `json:"expiresAt"`
 }
 
 type mobileResultRequest struct {

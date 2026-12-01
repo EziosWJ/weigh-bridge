@@ -292,6 +292,11 @@ type Checks struct {
 	FullyOnScale bool `json:"fullyOnScale"`
 }
 
+// mobileLockedSource marks a weigh record whose business weight came from the
+// mobile QR snapshot instead of a factory D12 capture. Normal factory weighing
+// continues to use "collected".
+const mobileLockedSource = "mobile_locked"
+
 func (c Checks) Valid() bool {
 	return c.Plate && c.Business && c.Weight && c.Evidence && c.FullyOnScale
 }

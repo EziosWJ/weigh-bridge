@@ -197,13 +197,17 @@ func makeTicketWithItems(task Task, first, second WeighRecord, final *FinalWeigh
 	}
 	grossSource, tareSource := "collected", "collected"
 	for _, record := range []WeighRecord{first, second} {
-		if record.Source != "manual" {
-			continue
+		source := "collected"
+		switch record.Source {
+		case "manual":
+			source = "manual"
+		case mobileLockedSource:
+			source = mobileLockedSource
 		}
 		if record.Kind == "gross" {
-			grossSource = "manual"
+			grossSource = source
 		} else {
-			tareSource = "manual"
+			tareSource = source
 		}
 	}
 	now := time.Now().UTC()

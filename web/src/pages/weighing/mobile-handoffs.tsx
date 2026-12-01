@@ -62,7 +62,7 @@ const columns: DataTableColumn<WireMobileHandoff>[] = [
         ? <Link className="text-primary hover:underline" to={`/weighing/tasks/${row.taskId}`}>{row.result?.taskNo || '查看任务'}</Link>
         : resultText(row),
   },
-  { title: '首磅 / 回磅 / 净重（吨）', key: 'weights', width: 194, nowrap: true, render: (_, row) => `${weight(row.result?.firstWeight)} / ${weight(row.result?.secondWeight)} / ${weight(row.result?.net)}` },
+  { title: '首磅 / 回磅 / 净重（吨）', key: 'weights', width: 194, nowrap: true, render: (_, row) => <>{`${weight(row.result?.firstWeight)} / ${weight(row.result?.secondWeight)} / ${weight(row.result?.net)}`}{row.result?.message ? <div className="text-xs text-warning">{row.result.message}</div> : null}</> },
   { title: '抓拍', key: 'capture', width: 90, render: (_, row) => row.result?.captureStatus || '—' },
 ];
 

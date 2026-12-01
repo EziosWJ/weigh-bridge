@@ -55,9 +55,9 @@ const weightFields = new Set([
 const valueLabels: Record<string, Record<string, string>> = {
   status: { valid: "有效", void: "作废" },
   direction: directionLabels,
-  entryType: { manual_supplement: "人工补单" },
-  grossSource: { collected: "设备称重", manual: "人工录入", adjusted: "人工更正", manual_supplement: "人工补单" },
-  tareSource: { collected: "设备称重", manual: "人工录入", adjusted: "人工更正", manual_supplement: "人工补单" },
+  entryType: { manual_supplement: "人工补单", mobile_scan: "手机扫码", mobile_direct: "手机直出" },
+  grossSource: { collected: "设备称重", manual: "人工录入", adjusted: "人工更正", manual_supplement: "人工补单", mobile_locked: "手机锁定" },
+  tareSource: { collected: "设备称重", manual: "人工录入", adjusted: "人工更正", manual_supplement: "人工补单", mobile_locked: "手机锁定" },
   mode: { amount: "按重量", percent: "按比例" },
 };
 
