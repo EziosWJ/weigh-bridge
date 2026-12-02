@@ -401,11 +401,6 @@ type mobileEvidence struct {
 	Message       string
 }
 
-// mobileLockDifferenceWarnMilliTonne is the default operator prompt threshold
-// when the factory D12 reading differs from the mobile-locked value. It never
-// blocks the handoff; the locked value remains authoritative.
-const mobileLockDifferenceWarnMilliTonne = 20
-
 func mobileLockedValue(claim mobileClaimResponse, action string) (Tonnes, time.Time, error) {
 	switch action {
 	case "first":
@@ -424,8 +419,9 @@ func mobileLockedValue(claim mobileClaimResponse, action string) (Tonnes, time.T
 }
 
 // captureMobileEvidence freezes the factory photos and records the D12 reading
-// only as cross-check evidence. It does not create a Sample and never makes the
-// instrument value the business weight.
+// as silent evidence. The mobile-locked value is authoritative; the instrument
+// reading is not compared or warned about, and it never becomes the business
+// weight.
 func (s *Service) captureMobileEvidence(ctx context.Context, local localsite.Status, claim mobileClaimResponse, action string, weight Tonnes, weighedAt time.Time) (mobileEvidence, error) {
 	if err := s.masterSyncReady(ctx); err != nil {
 		return mobileEvidence{}, err
@@ -467,17 +463,6 @@ func (s *Service) captureMobileEvidence(ctx context.Context, local localsite.Sta
 			deviceAvailable = true
 		}
 	}
-	difference := Tonnes(0)
-	warning := ""
-	if deviceAvailable {
-		difference = weight - deviceWeight
-		if difference < 0 {
-			difference = -difference
-		}
-		if difference >= mobileLockDifferenceWarnMilliTonne {
-			warning = fmt.Sprintf("扫码时地磅读数 %s 吨，与手机锁定值 %s 吨相差 %s 吨；已按锁定值建单。", deviceWeight, weight, difference)
-		}
-	}
 	plateEvidence := snapshot(map[string]any{"source": "manual", "candidate": "", "confirmedPlate": claim.Plate, "at": now, "observedAt": ""})
 	fields := map[string]any{
 		"captureRequired":       policy.Required,
@@ -501,12 +486,8 @@ func (s *Service) captureMobileEvidence(ctx context.Context, local localsite.Sta
 	}
 	if deviceAvailable {
 		fields["deviceWeight"] = deviceWeight
-		fields["deviceDifference"] = difference
 	}
-	if warning != "" {
-		fields["differenceWarning"] = warning
-	}
-	return mobileEvidence{Evidence: snapshot(fields), PlateEvidence: plateEvidence, ImageStatus: imageStatus, Message: warning}, nil
+	return mobileEvidence{Evidence: snapshot(fields), PlateEvidence: plateEvidence, ImageStatus: imageStatus}, nil
 }
 
 func firstCaptureFailure(failures []camera.CaptureFailure) string {
@@ -567,7 +548,7 @@ func firstResultFromTask(claim mobileClaimResponse, task TaskDetail) MobileHando
 		HandoffID: claim.HandoffID, WeighingID: claim.WeighingID, Action: "first",
 		Status: "first_recorded", TaskNo: task.TaskNo, FirstWeight: weight,
 		FirstAt: &at, CaptureStatus: captureStatusFromEvidence(task.Records),
-		Message: evidenceWarning(task.Records),
+		Message: "",
 	}
 }
 
@@ -583,7 +564,7 @@ func secondResultFromTicket(claim mobileClaimResponse, task Task, ticket TicketV
 		FirstWeight: ticket.Basis[0].Weight, SecondWeight: ticket.Basis[1].Weight,
 		Net: ticket.FinalNet, FirstAt: &firstAt, SecondAt: &secondAt,
 		CaptureStatus: captureStatusFromEvidence(ticket.Basis),
-		Message:       evidenceWarning(ticket.Basis),
+		Message:       "",
 	}
 }
 
@@ -603,17 +584,6 @@ func captureStatusFromEvidenceJSON(raw JSON) string {
 		return "unknown"
 	}
 	return evidence.ImageStatus
-}
-
-func evidenceWarning(records []WeighRecord) string {
-	if len(records) == 0 {
-		return ""
-	}
-	var evidence struct {
-		DifferenceWarning string `json:"differenceWarning"`
-	}
-	_ = json.Unmarshal(records[len(records)-1].Evidence, &evidence)
-	return evidence.DifferenceWarning
 }
 
 func (s *Service) mobileTask(ctx context.Context, repo *Repository, claim mobileClaimResponse) (*Task, error) {
