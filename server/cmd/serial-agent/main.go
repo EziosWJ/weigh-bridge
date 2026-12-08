@@ -270,12 +270,21 @@ func (r *runner) consume(ctx context.Context) {
 	}
 }
 
+// supportedMobileCode reports whether the scanned value belongs to a mobile
+// flow the factory API dispatches. Handoff and admission QRs weigh a vehicle;
+// print QRs are one-time reprint commands that must reach the cloud claim too.
+func supportedMobileCode(code string) bool {
+	return strings.HasPrefix(code, "fc-handoff:") ||
+		strings.HasPrefix(code, "fc-admit:") ||
+		strings.HasPrefix(code, "fc-print:")
+}
+
 func (r *runner) handleFrame(ctx context.Context, cfg scannerConfig, raw string) {
 	code := trimFrame(raw, cfg.TrimPrefix, cfg.TrimSuffix)
 	if code == "" {
 		return
 	}
-	if !strings.HasPrefix(code, "fc-handoff:") && !strings.HasPrefix(code, "fc-admit:") {
+	if !supportedMobileCode(code) {
 		r.recordFailure("忽略非手机二维码内容：" + mask(code))
 		return
 	}

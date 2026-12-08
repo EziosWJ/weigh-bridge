@@ -5,13 +5,13 @@
 ## 工作方式
 
 ```text
-手机二维码 fc-handoff:...
+手机二维码 fc-handoff: / fc-admit: / fc-print:...
         ↓ 扫码枪串口
 serial-agent（本机后台）
         ↓ 本机 Unix socket
 厂端 API /api/internal/weighing/mobile-handoffs/scan
-        ↓ 复用现有称重流程
-首磅任务 / 回磅正式磅单 / 云端同步
+        ↓ 按前缀分发：称重 / 入场确认 / 补打
+首磅任务 / 回磅正式磅单 / 云端补打打印
 ```
 
 - 扫码枪参数在厂端 Web「本地管理 → 设备维护 → 扫码枪管理」中配置，保存在数据库。
