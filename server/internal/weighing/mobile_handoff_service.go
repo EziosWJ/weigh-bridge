@@ -306,7 +306,27 @@ func (s *Service) confirmMobileFirst(ctx context.Context, repo *Repository, loca
 	if existing, err := s.ActiveTask(ctx, claim.Plate); err != nil {
 		return mobileCaptureResult{}, err
 	} else if existing != nil {
-		return mobileCaptureResult{}, RejectionError("该车牌已有待回磅任务，请先在厂端处理")
+		// The cloud only sets PreviousFactoryTaskNo when its matching first
+		// weigh has already expired. In that case the operator is deliberately
+		// starting a new first weigh, so terminate the stale factory task that
+		// still blocks this plate and continue. Any other active task remains a
+		// hard rejection.
+		if claim.PreviousFactoryTaskNo == "" || existing.TaskNo != claim.PreviousFactoryTaskNo {
+			return mobileCaptureResult{}, RejectionError("该车牌已有待回磅任务，请先在厂端处理")
+		}
+		reason := "手机端重新首磅：云端首磅已过期，自动终止待回磅任务"
+		event := e
+		event.Action = "task.terminate"
+		event.Resource = "transport-task"
+		event.ResourceID = existing.ID
+		event.Summary = reason
+		if _, err := s.TerminateTask(ctx, existing.ID, TaskActionInput{
+			RequestID: requestID + "-supersede",
+			Version:   existing.Version,
+			Reason:    reason,
+		}, event); err != nil {
+			return mobileCaptureResult{}, err
+		}
 	}
 	materialID, err := repo.MaterialIDByCloudCode(ctx, claim.MaterialCode)
 	if err != nil {
