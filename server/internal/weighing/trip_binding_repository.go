@@ -52,6 +52,29 @@ func (r *Repository) TaskTripBasis(ctx context.Context, taskID int64) (TaskTripB
 	return result, nil
 }
 
+// UpdateTripBindingSnapshots replaces the frozen first-weigh trip snapshots
+// with the latest cloud trip state. It is used best-effort before the second
+// weigh so deductions added by laboratory entry after the first weigh are
+// included. The local snapshot remains the offline fallback.
+func (r *Repository) UpdateTripBindingSnapshots(ctx context.Context, bindingID int64, trip tripsync.Trip) error {
+	updates := map[string]any{
+		"cloud_trip_id":       trip.TripID,
+		"trip_version":        trip.Version,
+		"inspection_snapshot": encodeSnapshot(trip.Inspection),
+		"deduction_snapshot":  encodeSnapshot(trip.Deductions),
+		"trip_snapshot":       encodeSnapshot(trip),
+		"updated_at":          time.Now().UTC(),
+	}
+	if trip.Inspection != nil {
+		updates["inspection_id"] = trip.Inspection.ID
+		updates["inspection_version"] = trip.Inspection.Version
+	} else {
+		updates["inspection_id"] = 0
+		updates["inspection_version"] = 0
+	}
+	return r.db.WithContext(ctx).Model(&TripBinding{}).Where("id=?", bindingID).Updates(updates).Error
+}
+
 func (r *Repository) bindTripTicket(tx *gorm.DB, taskID, ticketID int64) error {
 	now := time.Now().UTC()
 	return tx.Model(&TripBinding{}).Where("task_id=?", taskID).Updates(map[string]any{

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/EziosWJ/weighbridge/server/internal/localsite"
 	"github.com/EziosWJ/weighbridge/server/internal/tripsync"
@@ -104,12 +105,47 @@ func (s *Service) fetchTripForBinding(ctx context.Context, in ConfirmationInput)
 	return &trip, nil
 }
 
+// tripBasisRefreshTimeout keeps the optional cloud refresh from delaying a
+// local second weigh when the cloud is unreachable. On timeout the frozen
+// first-weigh snapshot is returned.
+const tripBasisRefreshTimeout = 2 * time.Second
+
 func (s *Service) TaskTripBasis(ctx context.Context, taskID int64) (TaskTripBasis, error) {
 	repo, ok := s.store.(*Repository)
 	if !ok {
 		return TaskTripBasis{Deductions: []tripsync.Deduction{}}, ErrForbidden
 	}
+	basis, err := repo.TaskTripBasis(ctx, taskID)
+	if err != nil || !basis.Bound {
+		return basis, err
+	}
+	s.refreshTaskTripBasis(ctx, repo, taskID)
 	return repo.TaskTripBasis(ctx, taskID)
+}
+
+// refreshTaskTripBasis updates the local binding snapshot when the cloud is
+// reachable. This is what lets a laboratory moisture deduction entered after
+// the first weigh reach the second-weigh review. Failure is intentionally
+// silent: the local snapshot keeps the weighbridge working offline.
+func (s *Service) refreshTaskTripBasis(ctx context.Context, repo *Repository, taskID int64) {
+	if !s.masterSyncEnabled || strings.TrimSpace(s.masterSyncAddress) == "" {
+		return
+	}
+	binding, err := repo.TripBinding(ctx, taskID)
+	if err != nil || binding == nil || binding.Status == "linked" || binding.Status == "conflict" {
+		return
+	}
+	siteCode, err := s.requiredLocalSiteCode(ctx)
+	if err != nil {
+		return
+	}
+	refreshCtx, cancel := context.WithTimeout(ctx, tripBasisRefreshTimeout)
+	defer cancel()
+	trip, err := tripsync.FetchTrip(refreshCtx, s.masterSyncAddress, siteCode, binding.TripNo)
+	if err != nil || trip.TripNo != binding.TripNo {
+		return
+	}
+	_ = repo.UpdateTripBindingSnapshots(refreshCtx, binding.ID, trip)
 }
 
 // TaskTripCloudStatus reads the current cloud trip state for the second-weigh

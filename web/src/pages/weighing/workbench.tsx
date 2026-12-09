@@ -742,12 +742,13 @@ function WorkbenchContent() {
     const latest = useWeighingStore.getState().data;
     if (!latest.capture) return;
     let basis = tripBasis;
-    if (selected?.status === 'second' && !basis) {
+    if (selected?.status === 'second') {
       try {
+        // 回磅前重新读取云端流转单，纳入首磅后化验录入的水分扣减。
         basis = await workflowApi.taskTripBasis(selected.id);
         setTripBasis(basis);
       } catch {
-        basis = null;
+        basis = tripBasis;
       }
     }
     setBusinessOpen(false);
