@@ -1,5 +1,11 @@
 # 当前实现、验证与剩余工作
 
+## 2026-12-10 10.126.126.2（fcc-com-02）增量部署
+
+- 将最新 `c54107f` 的 Server/Agent/migrate 部署到 `10.126.126.2` 的 `/opt/fcc`；只做增量迁移 schema 45→50、seed 33→35（新增手机交接、扫码枪、移动打印表/列/菜单和扫码枪单例），未删除或改写现有业务数据。迁移前后 `wb_ticket=377`、`wb_transport_task=395`、`wb_weigh_record=772`、`wb_print_attempt=401` 完全一致，空标题单据为 0。
+- 备份：`/opt/fcc/backups/deploy-a-20261210-153348`（21 MB 数据库 dump、旧 Server/Agent/migrate、configs、migrations、agent.env/maintenance.json）；dump 已用 `pg_restore -l` 校验。
+- 部署后 Server/Agent 均 active，`/health`、`/ready` 正常；内嵌 Web `index-DKmOIiFw.js`；Agent 已重连 `Aisino-SK820-raw`（scale `WB01`，串口 `/dev/ttyS0`）。现有 `config.dev.yaml`、云端同步地址、Agent 打印队列及偏移 `0 / -3` 均未修改；未发起新的打印或出单。首张真实生产单和 SK-820 实物打印仍需现场验证。
+
 ## 2026-12-10 生产切换：清空测试业务数据并接入生产云端（10.126.126.3 / FCC01）
 
 - 厂端与云端同步地址由本地测试 `http://10.126.126.4:8100` 改为生产 `https://fcc.adminapi.ezio.wang`；生产云端 `/health` 正常，厂区 `FCC01` 资料快照可读取，基础资料自动同步成功（`wb_master_sync_state.last_success` 2026-12-10 13:54 CST，`bound=true`，间隔恢复 60 分钟）。
