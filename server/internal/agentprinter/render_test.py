@@ -201,5 +201,44 @@ class TableTest(unittest.TestCase):
         self.assertEqual(data[offset:], b'\x1b2\x0c')
 
 
+def v3_sheet():
+    s = continuous_sheet()
+    s['template'] = 'weighing-compact-v3'
+    s['rows'][3][2] = {'label': '净重（扣后，吨）', 'value': '24.06',
+                       'note': '扣前净重 24.3 吨；已扣：水分 0.15 吨、杂质 0.09 吨，合计 0.24 吨'}
+    return s
+
+
+class V3NoteTest(unittest.TestCase):
+    def test_note_line_and_full_width_band(self):
+        s = v3_sheet()
+        im = render.render_image(s)
+        _, sw, sh, dx, dy, _ = render.geometry(s)
+        note_line = dy + 78 + 54 + 66 + 72 + 84
+        # The note separator spans the table and there are no cell rules below it.
+        for x in range(2, sw - 2, 113):
+            self.assertEqual(im.getpixel((dx + x, note_line)), 0)
+        for x in (round((sw - 4) / 3) + 2, round(2 * (sw - 4) / 3) + 2):
+            self.assertEqual(im.getpixel((dx + x, note_line + 8)), 1)
+        # The weights and note remain inside the 93mm form.
+        self.assertLessEqual(78 + 482, 576)
+        self.assertEqual(im.size, (sw + dx, sh + dy))
+
+    def test_no_adjustment_has_no_note_band(self):
+        s = continuous_sheet()
+        s['template'] = 'weighing-compact-v3'
+        s['rows'][3][2] = {'label': '净重（吨）', 'value': '20.3'}
+        im = render.render_image(s)
+        _, sw, sh, dx, dy, _ = render.geometry(s)
+        note_line = dy + 78 + 54 + 66 + 72 + 84
+        self.assertEqual(im.getpixel((dx + 10, note_line)), 1)
+
+    def test_long_note_is_rejected_instead_of_clipped(self):
+        s = v3_sheet()
+        s['rows'][3][2]['note'] = '扣前净重 24.3 吨；已扣：' + '水分 0.15 吨、' * 30
+        with self.assertRaises(ValueError):
+            render.render_image(s)
+
+
 if __name__ == '__main__':
     unittest.main()

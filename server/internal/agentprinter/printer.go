@@ -18,6 +18,8 @@ import (
 type Field struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
+	// Note is only used by weighing-compact-v3; it is ignored by older layouts.
+	Note string `json:"note,omitempty"`
 }
 type Sheet struct {
 	CalibrationPattern bool        `json:"calibrationPattern,omitempty"`
@@ -52,8 +54,9 @@ func Prepare(s *Sheet) ([]byte, error) {
 		return nil, fmt.Errorf("unsupported print sheet")
 	}
 	legacy := s.Template == "weighing-compact-v1" && s.Width == 210 && s.Height == 99 && len(s.Rows) == 5
-	current := s.Template == "weighing-compact-v2" && s.Width == 241 && s.Height == 93 && (len(s.Rows) == 6 || s.CalibrationPattern && len(s.Rows) == 5)
-	if !legacy && !current {
+	v2 := s.Template == "weighing-compact-v2" && s.Width == 241 && s.Height == 93 && (len(s.Rows) == 6 || s.CalibrationPattern && len(s.Rows) == 5)
+	v3 := s.Template == "weighing-compact-v3" && s.Width == 241 && s.Height == 93 && len(s.Rows) == 6
+	if !legacy && !v2 && !v3 {
 		return nil, fmt.Errorf("unsupported print sheet")
 	}
 	clean := func(text string) string {
@@ -77,10 +80,10 @@ func Prepare(s *Sheet) ([]byte, error) {
 		}
 		copySheet.Rows[i] = make([]Field, len(row))
 		for j, f := range row {
-			if len([]rune(f.Label))+len([]rune(f.Value)) > 200 {
+			if len([]rune(f.Label))+len([]rune(f.Value)) > 200 || len([]rune(f.Note)) > 500 {
 				return nil, fmt.Errorf("field too long")
 			}
-			copySheet.Rows[i][j] = Field{Label: clean(f.Label), Value: clean(f.Value)}
+			copySheet.Rows[i][j] = Field{Label: clean(f.Label), Value: clean(f.Value), Note: clean(f.Note)}
 		}
 	}
 	return json.Marshal(copySheet)

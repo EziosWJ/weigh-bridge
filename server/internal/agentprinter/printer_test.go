@@ -89,6 +89,19 @@ func TestPrepareContinuousPaperAndLegacyCompatibility(t *testing.T) {
 	if _, err := Prepare(s); err != nil {
 		t.Fatal(err)
 	}
+	s.Template = "weighing-compact-v3"
+	s.Rows[3][0].Note = "扣前净重 20 吨；已扣：水分 0.15 吨、杂质 0.09 吨，合计 0.24 吨"
+	data, err := Prepare(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Sheet
+	if err = json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Rows[3][0].Note != s.Rows[3][0].Note {
+		t.Fatalf("note lost: %+v", decoded.Rows[3][0])
+	}
 	s.Height = 297
 	if _, err := Prepare(s); err == nil {
 		t.Fatal("A4 height accepted for one continuous-paper section")

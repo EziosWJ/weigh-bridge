@@ -19,7 +19,15 @@
 .ticket-sheet-weights .ticket-sheet-field { text-align: center; }
 .ticket-sheet-weights span, .ticket-sheet-weights strong { display: block; }
 .ticket-sheet-weights strong { font-size: 18pt; line-height: 1.25; font-weight: bold; }
-.ticket-sheet-weights .ticket-sheet-field:last-child strong { font-size: 20pt; }
+.ticket-sheet-weights .ticket-sheet-field-net strong { font-size: 20pt; }
+.ticket-sheet-row-with-note { flex-wrap: wrap; }
+.ticket-sheet-note { flex: 0 0 100%; padding: 1mm 2mm 1.1mm; border-top: .25mm solid black; text-align: center; font-size: 9pt; line-height: 1.35; overflow-wrap: anywhere; }
+.ticket-sheet-v3 .ticket-sheet-weights .ticket-sheet-field { padding: 1.2mm 2mm; }
+.ticket-sheet-v3 .ticket-sheet-weights span { font-size: 8.5pt; }
+.ticket-sheet-v3 .ticket-sheet-weights strong { font-size: 15pt; }
+.ticket-sheet-v3 .ticket-sheet-weights .ticket-sheet-field-net strong { font-size: 16pt; }
+.ticket-sheet-v3 .ticket-sheet-marks { min-height: 3mm; margin-bottom: .5mm; }
+.ticket-sheet-v3 .ticket-sheet-signature { min-height: 11mm; }
 .ticket-sheet-signature { min-height: 13mm; align-items: stretch; }
 @page { size: 241mm 93mm; margin: 0; }
 @media print {

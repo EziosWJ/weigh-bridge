@@ -20,7 +20,7 @@ def geometry(sheet):
     c = sheet.get('calibration') or {}
     width_mm = c.get('printWidthMm', 175)
     scale = c.get('printScale') or 1
-    form_length = c.get('formLengthMm', 93 if sheet.get('template') == 'weighing-compact-v2' else 99)
+    form_length = c.get('formLengthMm', 93 if sheet.get('template') in ('weighing-compact-v2', 'weighing-compact-v3') else 99)
     x, y = c.get('offsetXmm', 0), c.get('offsetYmm', 0)
     if not all(math.isfinite(v) for v in (width_mm, scale, form_length, x, y)):
         raise ValueError('calibration must be finite')
@@ -28,10 +28,10 @@ def geometry(sheet):
             or not 85 <= form_length <= 300 or not 0 <= x <= 30 or not -30 <= y <= 30):
         raise ValueError('calibration outside allowed range')
     width = rounded(width_mm * 180 / 25.4)
-    base_height = 576 if sheet.get('template') == 'weighing-compact-v2' else HEIGHT
+    base_height = 576 if sheet.get('template') in ('weighing-compact-v2', 'weighing-compact-v3') else HEIGHT
     scaled_width, scaled_height = rounded(width * scale), rounded(base_height * scale)
     dx, dy = rounded(x * 180 / 25.4), rounded(y * 180 / 25.4)
-    if sheet.get('template') == 'weighing-compact-v2':
+    if sheet.get('template') in ('weighing-compact-v2', 'weighing-compact-v3'):
         # The tractor strips sit outside the centered 210 mm print window.
         # Calibrated offsets translate from that centered position.
         dx += max(0, (rounded(210 * 180 / 25.4) - scaled_width) // 2)
@@ -71,22 +71,31 @@ def render_image(sheet):
     width, scaled_width, scaled_height, offset_x, offset_y, _ = geometry(sheet)
     content_width = width
     x_origin = 0
-    current = sheet.get('template') == 'weighing-compact-v2'
-    top = 90 if current else 84
+    template = sheet.get('template')
+    current = template in ('weighing-compact-v2', 'weighing-compact-v3')
+    v3 = template == 'weighing-compact-v3'
+    top = 78 if v3 else (90 if current else 84)
     font_path = os.environ.get('WEIGHBRIDGE_PRINT_FONT', FONT)
     normal = ImageFont.truetype(font_path, 28 if current else 24)
     title_font = ImageFont.truetype(font_path, 40 if current else 34)
+    marks_font = ImageFont.truetype(font_path, 24 if v3 else (28 if current else 24))
     im = Image.new('1', (width, 576 if current else HEIGHT), 1)
     draw = ImageDraw.Draw(im)
-    draw.text((x_origin + content_width // 2, 5), sheet['title'], font=title_font, fill=0, anchor='mt')
+    draw.text((x_origin + content_width // 2, 4 if v3 else 5), sheet['title'], font=title_font, fill=0, anchor='mt')
     marks = '  '.join(sheet.get('marks') or [])
     if marks:
-        draw.text((x_origin + content_width - 10, 48), marks, font=normal, fill=0, anchor='rt')
+        draw.text((x_origin + content_width - 10, 42 if v3 else 48), marks, font=marks_font, fill=0, anchor='rt')
     rows = sheet['rows']
     expected = 5 if sheet.get('calibrationPattern') or not current else 6
     if len(rows) != expected:
         raise ValueError('unsupported compact sheet row count')
-    heights = [54, 66, 72, 120, 70, 100] if current and expected == 6 else [94] * 5
+    has_note = v3 and any(field.get('note') for row in rows for field in row)
+    if v3:
+        heights = [54, 66, 72, 126, 68, 96] if has_note else [54, 66, 72, 120, 70, 100]
+    elif current and expected == 6:
+        heights = [54, 66, 72, 120, 70, 100]
+    else:
+        heights = [94] * 5
     draw.rectangle((x_origin + 1, top, x_origin + content_width - 2, top + sum(heights)), outline=0, width=2)
     for row_no, row in enumerate(rows):
         if not 1 <= len(row) <= 3:
@@ -95,12 +104,43 @@ def render_image(sheet):
         row_height = heights[row_no]
         if row_no:
             draw.line((x_origin + 1, y, x_origin + content_width - 2, y), fill=0, width=2)
+
+        if v3 and not sheet.get('calibrationPattern') and row_no == 3:
+            note = next((field.get('note') for field in row if field.get('note')), '')
+            note_top = y + 84
+            label_font = ImageFont.truetype(font_path, 22)
+            weight_font = ImageFont.truetype(font_path, 40 if len(row) == 3 and row[2].get('label', '').startswith('净重') else 38)
+            for col, field in enumerate(row):
+                left = x_origin + round(col * (content_width - 4) / len(row)) + 2
+                right = x_origin + round((col + 1) * (content_width - 4) / len(row)) + 2
+                if col:
+                    draw.line((left, y, left, note_top if note else y + row_height), fill=0, width=2)
+                if draw.textlength(field['value'], font=weight_font) > right - left - 24:
+                    raise ValueError('weight exceeds cell width')
+                center = (left + right) // 2
+                label_y = y + 20 if note else y + 38
+                value_y = y + 56 if note else y + 76
+                draw.text((center, label_y), field['label'], font=label_font, fill=0, anchor='mm')
+                draw.text((center, value_y), field['value'], font=weight_font, fill=0, anchor='mm', stroke_width=1)
+            if note:
+                draw.line((x_origin + 1, note_top, x_origin + content_width - 2, note_top), fill=0, width=2)
+                note_font = None
+                for size in (22, 20, 18):
+                    candidate = ImageFont.truetype(font_path, size)
+                    if draw.textlength(note, font=candidate) <= content_width - 24:
+                        note_font = candidate
+                        break
+                if note_font is None:
+                    raise ValueError('deduction note exceeds page width')
+                draw.text((x_origin + content_width // 2, note_top + 22), note, font=note_font, fill=0, anchor='mm')
+            continue
+
         for col, field in enumerate(row):
             left = x_origin + round(col * (content_width - 4) / len(row)) + 2
             right = x_origin + round((col + 1) * (content_width - 4) / len(row)) + 2
             if col:
                 draw.line((left, y, left, y + row_height), fill=0, width=2)
-            if current and not sheet.get('calibrationPattern') and row_no == 3:
+            if current and not v3 and not sheet.get('calibrationPattern') and row_no == 3:
                 label_font = ImageFont.truetype(font_path, 26)
                 weight_font = ImageFont.truetype(font_path, 48 if col == 2 else 44)
                 if draw.textlength(field['value'], font=weight_font) > right - left - 24:
@@ -123,7 +163,7 @@ def render_image(sheet):
                 draw.text((left + 12, y + (row_height - len(lines) * 34) // 2 + number * 34), line, font=normal, fill=0)
     if draw.textlength(sheet['title'], font=title_font) > content_width - 24:
         raise ValueError('title exceeds page width')
-    if draw.textlength(marks, font=normal) > content_width - 24:
+    if draw.textlength(marks, font=marks_font) > content_width - 24:
         raise ValueError('marks exceed page width')
     if (scaled_width, scaled_height) != im.size:
         im = im.resize((scaled_width, scaled_height), Image.Resampling.NEAREST)
@@ -137,7 +177,6 @@ def render_image(sheet):
         positioned.paste(im, (offset_x, offset_y))
         return positioned
     return im
-
 
 def escp(im, sheet):
     # Effective calibrated form length, 180 dpi square pixels. 24-row bands use the same ESC * 39

@@ -9,12 +9,12 @@ const webDir = fileURLToPath(new URL('..', import.meta.url));
 const outputDir = fileURLToPath(new URL('../../.task/ticket-sheet/', import.meta.url));
 const origin = 'http://127.0.0.1:4197';
 const sheet = {
-  template: 'weighing-compact-v2', widthMm: 241, heightMm: 93, layers: 5,
-  title: '新厂过磅单', marks: [], rows: [
+  template: 'weighing-compact-v3', widthMm: 241, heightMm: 93, layers: 5,
+  title: '新厂过磅单', marks: ['补打第1次'], rows: [
     [{ label: '单号', value: 'GB-NEW-9a6735f61d3b803e078773473802c348' }],
     [{ label: '车牌', value: '晋A9T026' }, { label: '业务', value: '入厂卸货' }],
     [{ label: '供货方', value: '联调供货方' }, { label: '物料', value: '联调煤炭 / 一级' }],
-    [{ label: '毛重（吨）', value: '30.125' }, { label: '皮重（吨）', value: '10' }, { label: '净重（吨）', value: '20.125' }],
+    [{ label: '毛重（吨）', value: '30.125' }, { label: '皮重（吨）', value: '10' }, { label: '净重（扣后，吨）', value: '19.885', note: '扣前净重 20.125 吨；已扣：水分 0.15 吨、杂质 0.09 吨，合计 0.24 吨' }],
     [{ label: '首次称重', value: '2026-10-26 10:45:14' }, { label: '二次称重', value: '2026-10-27 10:45:19' }],
     [{ label: '操作员', value: '管理员' }, { label: '司机签字', value: '________________' }],
   ],
@@ -50,7 +50,7 @@ try {
     const rect = el.getBoundingClientRect();
     const content = el.querySelector('.ticket-sheet-content').getBoundingClientRect();
     const first = el.querySelector('.ticket-sheet-row');
-    const net = el.querySelector('.ticket-sheet-weights .ticket-sheet-field:last-child strong');
+    const net = el.querySelector('.ticket-sheet-weights .ticket-sheet-field-net strong');
     return { width: rect.width, height: rect.height, centerX: content.x + content.width / 2 - rect.x - rect.width / 2,
       centerY: content.y + content.height / 2 - rect.y - rect.height / 2,
       contentHeight: content.height, numberHeight: first.getBoundingClientRect().height,
@@ -64,9 +64,11 @@ try {
   assert.ok(Math.abs(dimensions.centerX) < 1 && Math.abs(dimensions.centerY) < 1, JSON.stringify(dimensions));
   assert.ok(dimensions.contentHeight < dimensions.height - 8 * 96 / 25.4);
   assert.ok(dimensions.numberHeight < dimensions.numberLineHeight * 2, 'Full ticket number wrapped');
-  assert.ok(dimensions.netSize >= 26 && dimensions.signatureHeight >= 13 * 96 / 25.4 - 1);
+  assert.ok(dimensions.netSize >= 20 && dimensions.signatureHeight >= 11 * 96 / 25.4 - 1);
   assert.equal(dimensions.fieldsOverflow, false);
   assert.equal(await page.locator('.ticket-sheet-row').count(), 6);
+  assert.equal(await page.locator('.ticket-sheet-note').innerText(), '扣前净重 20.125 吨；已扣：水分 0.15 吨、杂质 0.09 吨，合计 0.24 吨');
+  assert.equal(await paper.locator('.ticket-sheet-weights .ticket-sheet-field span').first().innerText(), '毛重（吨）');
   await mkdir(outputDir, { recursive: true });
   await paper.screenshot({ path: `${outputDir}preview.png` });
   await page.pdf({ path: `${outputDir}preview.pdf`, preferCSSPageSize: true });

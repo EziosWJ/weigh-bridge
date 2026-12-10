@@ -1,5 +1,23 @@
 # 当前实现、验证与剩余工作
 
+## 2026-12-10 生产切换：清空测试业务数据并接入生产云端（10.126.126.3 / FCC01）
+
+- 厂端与云端同步地址由本地测试 `http://10.126.126.4:8100` 改为生产 `https://fcc.adminapi.ezio.wang`；生产云端 `/health` 正常，厂区 `FCC01` 资料快照可读取，基础资料自动同步成功（`wb_master_sync_state.last_success` 2026-12-10 13:54 CST，`bound=true`，间隔恢复 60 分钟）。
+- 清理本厂测试业务数据：待回磅任务、称重记录、最终单据、打印尝试、业务事件、称重图片记录、手机扫码、打印/任务/单据同步变化与待上传队列、操作幂等记录、联系人/主体/物料等同步日志、登录/操作日志、扫描枪状态、单据/任务流水号。清理后相关计数均为 0；同步日志清空，保留 `last_success` 供页面显示。
+- 保留字典、物料/分类/往来主体等基础资料、用户与权限、本厂身份（FCC01/SCALE01）、地磅、摄像头和设备配置；生产资料同步后主体地图 92 条、联系人 134 条，本地额外资料仍在库中但按云端绑定范围使用。流水号表清空、`ticket-watermark.json` 删除，新任务/单据从当日 0001 开始；Agent 打印账本中的旧测试尝试和图片文件已清空。
+- 备份：`/opt/fcc/backups/prod-cutover-20261210-134832`（数据库 dump、configs、116 MB data/图片、agent.env/maintenance.json/state）。数据库 dump 已用 `pg_restore -l` 校验。
+- 部署：Server/Agent 为 A 方案 v3 最新构建，内嵌 Web 资源 `index-DKmOIiFw.js`；服务 active，Agent 已重连 `Dascom-DS1920-raw`，偏移仍为 8 / 0。
+- 注意：`APP_ENV` 仍为现有 `dev`（`config.dev.yaml`），因为生产管理员 bootstrap 标记尚未初始化；若切严格 `prod`，须先用 `weighbridge-local-admin-init` 设置生产管理员口令，避免 API 拒绝启动。生产首张真实单据、真实车辆称重和打印仍需现场验证。
+
+## 2026-12-10 过磅单扣减说明票面 A 方案（weighing-compact-v3）
+
+- 按现场打印反馈实现 A 方案：仍为 6 行、241×93 mm、五联；毛重／皮重／净重三栏加两条竖线，净重行下方增加通栏说明“扣前净重 X 吨；已扣：原因 重量 吨、…，合计 X 吨”，说明区不画竖线；净重标签写为“净重（扣后，吨）”，无扣减时为“净重（吨）”且不显示说明。右上角保留补打标记位（如“补打第1次”）。
+- Server `PrintField` 新增可选 `note`，`weighing-compact-v3` 由 `compactPrintSheet` 生成；Agent `Prepare` 接受 v3，`render.py` 按 v3 行高/字号绘制说明条并动态缩小说明字号，超宽拒绝打印而不截断；Web 预览、标题预览与 Agent mock 同步显示说明条。旧 v1/v2 载荷继续解析。
+- 验证：`go test ./...`、`go vet ./...`、Web `npm run lint`、`npm run build`、`npm run test:ticket-sheet` 通过；Python v3 渲染用例覆盖说明线、竖线不穿越说明区、无扣减不画说明条及超宽拒绝。真实 Agent 已部署至 `10.126.126.3`，Server 内嵌 Web 已更新，Agent 重连正常。
+- 现场部署：2026-12-10 13:32 将最新 Server/Agent 重新部署到 `10.126.126.3` 的 `/opt/fcc`，备份 `/opt/fcc/backups/layout-a-final-20261210-133246`；Server health／ready 正常，内嵌 Web 资源 `index-CjQz4oOy.js`，Agent 已重新连接 `Dascom-DS1920-raw`，生效偏移 8 / 0（整数 mm）。
+- 修复：毛重／皮重／净重三栏标签去掉冒号；无净重扣减时 `note` 为空，Agent 不再绘制说明条，重量行回到普通 120px 三栏行高（有扣减仍为 126px 说明条行高），Web 预览同步隐藏说明区。2026-12-10 13:40 重新部署至 `10.126.126.3` 的 `/opt/fcc`，备份 `/opt/fcc/backups/layout-a-no-deduction-20261210-134034`；Server 资源 `index-DKmOIiFw.js`，Agent 已重连，偏移仍为 8 / 0。
+- 现场打印：A 扣减样张（示例单号 `F001-20261210-0001`）使用 `offsetX=8mm / offsetY=0` 打印，CUPS job 47；无扣减样张（`F001-20261210-0002`）job 48 验证不显示说明区。上一轮 offset 0 偏左、15.5 偏右，本轮 8 的纸面水平居中仍待现场确认。未用真实车辆出单验证新票面。
+
 ## 2026-12-01 手机称重二维码与称重台占用租约
 
 - 酒糟手机端新增固定称重二维码（`fc-admit:`），按账号＋车牌＋厂区＋地磅生成，不过期；厂端扫码枪扫码后云端记录已扫描确认。生成首磅/回磅二维码时消费该状态，回磅前必须重新扫描同一张称重二维码。

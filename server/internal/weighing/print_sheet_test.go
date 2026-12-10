@@ -20,7 +20,7 @@ func TestCompactPrintSheetUsesTicketSnapshotAndSelectedBasis(t *testing.T) {
 				Basis: []WeighRecord{{ID: 1, Stage: "first", ConfirmedAt: first.Add(-time.Hour)}, {ID: 2, Stage: "first", ConfirmedAt: first}, {ID: 3, Stage: "second", ConfirmedAt: second}},
 			})
 			sheet := compactPrintSheet(view, "示例酒厂过磅单")
-			if sheet.Title != "示例酒厂过磅单" || sheet.WidthMM != 241 || sheet.HeightMM != 93 || sheet.Template != "weighing-compact-v2" || sheet.Layers != 5 {
+			if sheet.Title != "示例酒厂过磅单" || sheet.WidthMM != 241 || sheet.HeightMM != 93 || sheet.Template != "weighing-compact-v3" || sheet.Layers != 5 {
 				t.Fatalf("wrong paper: %+v", sheet)
 			}
 			fields := map[string]string{}
@@ -46,6 +46,9 @@ func TestCompactPrintSheetUsesTicketSnapshotAndSelectedBasis(t *testing.T) {
 			if strings.Contains(string(data), "32.123") || strings.Contains(string(data), "12.123") || len(fields) != 12 {
 				t.Fatalf("paper must contain only compact final fields: %s", data)
 			}
+			if net := sheet.Rows[3][2]; net.Label != "净重（吨）" || net.Note != "" {
+				t.Fatalf("no-adjustment net must not show a deduction note: %+v", net)
+			}
 			if len(sheet.Marks) != 1 || sheet.Marks[0] != "补打第2次" {
 				t.Fatalf("reprint mark: %v", sheet.Marks)
 			}
@@ -53,20 +56,42 @@ func TestCompactPrintSheetUsesTicketSnapshotAndSelectedBasis(t *testing.T) {
 	}
 }
 
-func TestCompactPrintSheetShowsNetAdjustmentInLabel(t *testing.T) {
+func TestCompactPrintSheetShowsNetAdjustmentInLabelAndNote(t *testing.T) {
 	for _, test := range []struct {
 		adjustment WeightDifference
+		category   string
 		label      string
+		note       string
 		net        string
 	}{
-		{1500, "净重（吨，扣1.5）", "18.5"},
-		{-1500, "净重（吨，增1.5）", "21.5"},
+		{1500, "水分", "净重（扣后，吨）", "扣前净重 20 吨；已扣：水分 1.5 吨", "18.5"},
+		{-1500, "水分", "净重（调增后，吨）", "调整前净重 20 吨；已增：水分 1.5 吨", "21.5"},
 	} {
-		view := ticketView(Ticket{Status: "valid", OriginalGross: 30000, OriginalTare: 10000, FinalGross: 30000, FinalTare: 10000, NetAdjustment: test.adjustment})
+		view := ticketView(Ticket{Status: "valid", OriginalGross: 30000, OriginalTare: 10000, FinalGross: 30000, FinalTare: 10000, NetAdjustment: test.adjustment, NetAdjustmentCategoryName: test.category})
 		sheet := compactPrintSheet(view, "")
-		if sheet.Rows[3][2].Label != test.label || sheet.Rows[3][2].Value != test.net {
-			t.Fatalf("adjustment %v: %+v", test.adjustment, sheet.Rows[3][2])
+		field := sheet.Rows[3][2]
+		if field.Label != test.label || field.Value != test.net || field.Note != test.note {
+			t.Fatalf("adjustment %v: %+v", test.adjustment, field)
 		}
+	}
+}
+
+func TestCompactPrintSheetListsDeductionItemsInNote(t *testing.T) {
+	view := ticketView(Ticket{
+		Status: "valid", OriginalGross: 30000, OriginalTare: 10000,
+		FinalGross: 30000, FinalTare: 10000, NetAdjustment: 240,
+		NetAdjustmentItems: []NetAdjustmentItem{
+			{Category: "WATER", CategoryName: "水分", AmountMilli: 150},
+			{Category: "IMPURITY", CategoryName: "杂质", AmountMilli: 90},
+		},
+	})
+	sheet := compactPrintSheet(view, "")
+	field := sheet.Rows[3][2]
+	if field.Label != "净重（扣后，吨）" || field.Value != "19.76" {
+		t.Fatalf("net field: %+v", field)
+	}
+	if field.Note != "扣前净重 20 吨；已扣：水分 0.15 吨、杂质 0.09 吨，合计 0.24 吨" {
+		t.Fatalf("note: %q", field.Note)
 	}
 }
 

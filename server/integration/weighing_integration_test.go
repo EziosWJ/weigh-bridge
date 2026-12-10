@@ -717,7 +717,7 @@ func checkWeighingQueriesAndPrint(t *testing.T, router http.Handler, token strin
 	if printed.PrintStatus != "printed" || printed.ReprintCount != 2 || printed.FinalGross != 31000 || printed.FinalTare != 12000 || printed.FinalNet != 18500 || printed.NetAdjustment != 500 {
 		t.Fatalf("printing changed weights or reprint count: %+v", printed)
 	}
-	if printed.PrintSheet == nil || len(printed.PrintSheet.Rows) != 6 || printed.PrintSheet.Rows[3][2].Label != "净重（吨，扣0.5）" || printed.PrintSheet.Rows[3][2].Value != "18.5" {
+	if printed.PrintSheet == nil || len(printed.PrintSheet.Rows) != 6 || printed.PrintSheet.Rows[3][2].Label != "净重（扣后，吨）" || printed.PrintSheet.Rows[3][2].Value != "18.5" || !strings.HasPrefix(printed.PrintSheet.Rows[3][2].Note, "扣前净重 19 吨；已扣：") {
 		t.Fatalf("print sheet net adjustment: %+v", printed.PrintSheet)
 	}
 	task := weighingData[weighing.TaskDetail](t, router, "GET", "/api/weighing/tasks/"+itoa(taskID), "", token)
