@@ -275,12 +275,16 @@ func runManaged(parent context.Context, cfg agentprinter.Config, scale *agentsca
 	// maintenance pause must not stop serial sampling, device.state or kick.
 	prints := make(chan agentprinter.Request, 16)
 	managedPrints := make(chan devicePrint, 16)
+	reportPrint := func(request agentprinter.Request, status, reason string) {
+		if status == "" {
+			return
+		}
+		_ = sendRequest(p.ProtocolVersion, "print.result", fmt.Sprintf("print-%d", request.AttemptID), p.PrintResult{AttemptID: request.AttemptID, Status: status, Reason: reason})
+	}
 	if control == nil {
-		go printWorker(ctx, cfg, state, queue, pausePath, prints)
+		go printWorker(ctx, cfg, state, queue, pausePath, prints, reportPrint)
 	} else {
-		go control.printWorker(ctx, state, pausePath, managedPrints, func(request agentprinter.Request) {
-			_ = send("print.result", p.PrintResult{AttemptID: request.AttemptID, Status: "failed", Reason: "设备执行已停止，未提交打印"})
-		})
+		go control.printWorker(ctx, state, pausePath, managedPrints, reportPrint)
 	}
 
 	captureBusy := make(chan struct{}, 1)
@@ -803,48 +807,65 @@ func captureEvidenceWithPolicy(parent context.Context, cfg agentprinter.Config, 
 	return result
 }
 
-func printWorker(ctx context.Context, cfg agentprinter.Config, state, queue, pausePath string, jobs <-chan agentprinter.Request) {
+func printWorker(ctx context.Context, cfg agentprinter.Config, state, queue, pausePath string, jobs <-chan agentprinter.Request, report func(agentprinter.Request, string, string)) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case req := <-jobs:
-			handlePrint(ctx, cfg, state, queue, pausePath, req)
+			status, reason := handlePrint(ctx, cfg, state, queue, pausePath, req)
+			if report != nil && status != "" {
+				report(req, status, reason)
+			}
 		}
 	}
 }
 
-func handlePrint(ctx context.Context, cfg agentprinter.Config, state, queue, pausePath string, req agentprinter.Request) {
+func handlePrint(ctx context.Context, cfg agentprinter.Config, state, queue, pausePath string, req agentprinter.Request) (string, string) {
 	for {
 		if _, err := os.Stat(pausePath); os.IsNotExist(err) {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return "", ""
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 	if queue == "" {
 		// A keyless first installation may not have a CUPS queue yet. Do not
-		// reserve an attempt or invoke lp with an empty destination; the Server
-		// keeps the physical result unknown for the existing verification flow.
+		// reserve an attempt or invoke lp with an empty destination.
 		slog.Error("print queue not configured; print not submitted", "attempt", req.AttemptID)
-		return
+		return "failed", "打印队列未配置，未提交打印"
 	}
-	jobCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	jobCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	if err := agentprinter.CheckQueue(jobCtx, queue); err != nil {
+		slog.Error("print queue not ready; print not submitted", "attempt", req.AttemptID, "queue", queue, "error", err)
+		return "failed", err.Error()
+	}
 	if req.Ticket.PrintSheet != nil {
 		req.Ticket.PrintSheet.Calibration = cfg.Calibration()
 	}
 	data, err := agentprinter.Render(jobCtx, req.Ticket.PrintSheet)
-	job := ""
-	if err == nil {
-		job, err = agentprinter.Submit(jobCtx, state, queue, req, data)
+	if err != nil {
+		slog.Error("render print sheet failed", "attempt", req.AttemptID, "error", err)
+		return "failed", "打印版面生成失败：" + err.Error()
 	}
-	slog.Info("print attempt requires onsite verification", "attempt", req.AttemptID, "cups", job, "error", err)
-	// CUPS submission does not prove physical output. Leave the Server attempt
-	// unknown for the existing operator verification workflow; never auto-reprint.
+	job, err := agentprinter.Submit(jobCtx, state, queue, req, data)
+	if err != nil {
+		slog.Error("print submission outcome uncertain", "attempt", req.AttemptID, "cups", job, "error", err)
+		return "unknown", "CUPS 提交结果不确定：" + err.Error()
+	}
+	jobID := agentprinter.CUPSJobID(job)
+	reason := "已提交打印队列，纸面结果需现场核实"
+	if jobID != "" {
+		reason = "已提交 CUPS 作业 " + jobID + "，纸面结果需现场核实"
+	}
+	slog.Info("print attempt submitted to CUPS", "attempt", req.AttemptID, "cups", jobID, "queue", queue)
+	// CUPS submission does not prove physical output. The attempt stays open
+	// for the existing onsite verification flow; never auto-reprint.
+	return "unknown", reason
 }
 
 func writeScaleStatus(ctx context.Context, path string, scale *agentscale.Monitor) {

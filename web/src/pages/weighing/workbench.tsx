@@ -109,7 +109,7 @@ export function WeighingWorkbenchPage() {
 function WorkbenchContent() {
   const directionLabels = useTransportDirections();
   const navigate = useNavigate();
-  const { data, dispatch, storageError, syncNotice, capabilities, busy, device } = useWeighingStore();
+  const { data, dispatch, releaseOperation, storageError, syncNotice, capabilities, busy, device } = useWeighingStore();
   const userName = useAuthStore(state => state.user?.nickname || state.user?.username || '');
   const plateInput = useRef<HTMLInputElement>(null);
   const [plateValidation, setPlateValidation] = useState('');
@@ -360,6 +360,16 @@ function WorkbenchContent() {
     return () => clearInterval(timer);
   }, [mobileHold?.active, mobileHold?.id, mobileHold?.status]);
 
+  // The mobile reservation is the priority. A workbench that is merely open
+  // (or has only recognised a plate) must not keep the operation right.
+  useEffect(() => {
+    if (!mobileHold?.active || data.owner !== 'self' || busy) return;
+    if (data.pending || data.capture || data.sampleReady) return;
+    void releaseOperation().catch(() => {
+      // The mobile scanner also has a takeover fallback; leave the banner.
+    });
+  }, [mobileHold?.active, mobileHold?.id, data.owner, data.pending, data.capture, data.sampleReady, busy, releaseOperation]);
+
   const releaseMobileHoldNow = async () => {
     if (!mobileHold || releasingHold) return;
     const reason = releaseReason.trim();
@@ -549,10 +559,7 @@ function WorkbenchContent() {
               selectedCandidate.current = candidate;
               setRecognitionHint(`识别候选 ${candidate.plate} · ${sourceCameraNames(candidate)} · ${clockTime(candidate.sourceEvents.at(-1)?.recognizedAt ?? candidate.lastReceivedAt)} · 待人工核对`);
             } else if (candidateOwner.current === 'empty' && document.activeElement !== plateInput.current) {
-              if (useWeighingStore.getState().data.owner === null) {
-                try { await useWeighingStore.getState().dispatch({ type: 'occupy', owner: 'self' }); } catch { return; }
-              }
-              if (stopped || requestEpoch !== candidateEpoch.current || candidateBlocked.current || useWeighingStore.getState().busy || candidateOwner.current !== 'empty' || document.activeElement === plateInput.current || useWeighingStore.getState().data.owner !== 'self') return;
+              if (stopped || requestEpoch !== candidateEpoch.current || candidateBlocked.current || useWeighingStore.getState().busy || candidateOwner.current !== 'empty' || document.activeElement === plateInput.current) return;
               candidateOwner.current = 'suggested'; selectedCandidate.current = candidate; editing.current = true;
               setPlate(candidate.plate);
               setRecognitionHint(`识别候选 ${candidate.plate} · ${sourceCameraNames(candidate)} · ${clockTime(candidate.sourceEvents.at(-1)?.recognizedAt ?? candidate.lastReceivedAt)} · 待人工核对`);

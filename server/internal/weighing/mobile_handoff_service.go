@@ -242,6 +242,14 @@ func (s *Service) scanMobileHandoff(ctx context.Context, code, source, device st
 	}
 	sessionInput := SessionInput{ClientID: clientID, Reason: reason}
 	session, err := s.ChangeSession(ctx, local.ScaleCode, "acquire", sessionInput, e)
+	if errors.Is(err, ErrOccupied) {
+		// The cloud already granted this mobile QR an exclusive hold, which
+		// blocks factory capture/confirm. If an idle workbench still owns the
+		// old lease, the scan must take it over or both sides deadlock until
+		// the hold expires.
+		sessionInput.Reason = "手机扫码接管称重台"
+		session, err = s.ChangeSession(ctx, local.ScaleCode, "takeover", sessionInput, e)
+	}
 	if err != nil {
 		result := failedMobileResult(claim, "地磅已被其他工作台占用")
 		s.finishMobileFailure(ctx, repo, token, local, claim, row, result)

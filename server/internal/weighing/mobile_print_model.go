@@ -59,4 +59,8 @@ type PrintAttemptSync struct {
 	ResolvedAt     *time.Time `json:"resolvedAt"`
 	Resolution     string     `json:"resolutionSource"`
 	CloseReason    string     `json:"closeReason"`
+
+	// OutboxUpdatedAt is the dirty-marker revision read with this snapshot.
+	// The snapshot may only be marked synced while that revision is current.
+	OutboxUpdatedAt time.Time `json:"-"`
 }

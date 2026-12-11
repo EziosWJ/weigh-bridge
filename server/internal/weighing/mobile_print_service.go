@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/EziosWJ/weighbridge/server/internal/audit"
 )
@@ -135,13 +136,21 @@ func (s *Service) executeMobilePrintCommand(ctx context.Context, siteCode string
 		_ = s.reportMobilePrintResult(ctx, command, "failed", "已存在打印记录，请从历史记录扫码补打", 0, "")
 		return
 	}
-	if command.Origin != "completion" && intent == "initial" && strings.TrimSpace(command.Reason) == "" {
+	source := "mobile"
+	reason := command.Reason
+	if command.Origin == "history" {
+		source = "mobile_history"
+		if strings.TrimSpace(reason) == "" {
+			reason = "手机网页历史单据补打"
+		}
+	}
+	if command.Origin != "completion" && intent == "initial" && strings.TrimSpace(reason) == "" {
 		_ = s.reportMobilePrintResult(ctx, command, "failed", "请填写打印原因", 0, "")
 		return
 	}
 	result, err := s.StartPrint(ctx, ticket.ID, PrintInput{
-		RequestID: command.RequestID, Intent: intent, Reason: command.Reason,
-		AllowReprint: true, Source: "mobile", ActorName: command.DriverName,
+		RequestID: command.RequestID, Intent: intent, Reason: reason,
+		AllowReprint: true, Source: source, ActorName: command.DriverName,
 		ScanVerified: command.ScanVerified, ScanTokenHash: command.ScanTokenHash,
 		CloudRequestID: command.RequestID,
 	}, event)
@@ -194,10 +203,10 @@ func (s *Service) syncMobilePrintAttempts(ctx context.Context, siteCode string) 
 		body, _ := json.Marshal(row)
 		envelope, status, requestErr := s.postCloud(ctx, mobilePrintSyncPath, body)
 		if requestErr != nil || status != http.StatusOK || envelope.Code != 200 {
-			_ = s.markMobilePrintSynced(ctx, row.FactoryAttempt, "同步失败")
+			_ = s.markMobilePrintSynced(ctx, row.FactoryAttempt, row.OutboxUpdatedAt, "同步失败")
 			continue
 		}
-		_ = s.markMobilePrintSynced(ctx, row.FactoryAttempt, "")
+		_ = s.markMobilePrintSynced(ctx, row.FactoryAttempt, row.OutboxUpdatedAt, "")
 	}
 }
 
@@ -242,12 +251,12 @@ func (s *Service) mobilePrintDueSyncs(ctx context.Context, limit int) ([]PrintAt
 	return repo.DuePrintSyncs(ctx, limit)
 }
 
-func (s *Service) markMobilePrintSynced(ctx context.Context, attemptID int64, failure string) error {
+func (s *Service) markMobilePrintSynced(ctx context.Context, attemptID int64, expectedUpdatedAt time.Time, failure string) error {
 	repo, ok := s.store.(*Repository)
 	if !ok {
 		return ErrForbidden
 	}
-	return repo.MarkPrintSynced(ctx, attemptID, failure)
+	return repo.MarkPrintSynced(ctx, attemptID, expectedUpdatedAt, failure)
 }
 
 // ScanMobilePrintFrom is called by the local serial scanner Agent when the

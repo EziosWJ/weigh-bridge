@@ -25,6 +25,7 @@ func TestAgentReusesPrintLedgerAfterScaleCodeChangeAndRestart(t *testing.T) {
 	for name, script := range map[string]string{
 		"python3": "#!/bin/sh\ncat >/dev/null\nprintf rendered\n",
 		"lp":      "#!/bin/sh\ncat >/dev/null\necho called >> '" + calls + "'\necho request-id\n",
+		"lpstat":  "#!/bin/sh\nif [ \"$*\" = \"-r\" ]; then echo 'scheduler is running'; elif [ \"$*\" = \"-p test\" ]; then echo 'printer test is idle. enabled since now'; fi\n",
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0700); err != nil {
 			t.Fatal(err)

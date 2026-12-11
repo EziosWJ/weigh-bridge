@@ -1,11 +1,21 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { workflowApi } from '@/api/weighing-workflow';
 import { Button } from '@/components/ui/button';
-import { Field } from '@/components/common/field';
-import { Input } from '@/components/ui/input';
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogOverlay,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { beijingTime } from '@/lib/weighing/query';
 import { useWeighingStore } from '@/store/weighing-store';
 import { printStatusLabels } from '@/types/weighing';
+
+const MAX_REPRINTS = 5;
 
 type Attempt = {
   id: number;
@@ -21,99 +31,117 @@ type Attempt = {
   closeReason: string;
 };
 
-async function latestAttempt(ticketId: string) {
-  const attempts = await workflowApi.get<Attempt[]>(`/tickets/${ticketId}/print-attempts`);
-  const current = useWeighingStore.getState().data.tickets.find(item => item.id === ticketId);
-  return attempts.find(attempt => String(attempt.id) === current?.lastPrintAttemptId);
-}
-
 /** 厂端操作员可据此识别手机端发起人、补打原因和扫码校验结果。 */
 function AttemptOrigin({ attempt }: { attempt: Attempt }) {
-  const source = attempt.source === 'mobile' ? '手机端' : '厂端';
+  const source =
+    attempt.source === 'mobile'
+      ? '手机端'
+      : attempt.source === 'mobile_history'
+        ? '手机网页'
+        : '厂端';
   const intent = attempt.intent === 'reprint' ? '补打' : '正常打印';
-  const actor = attempt.actorName ? ` · ${attempt.source === 'mobile' ? '司机' : '操作员'} ${attempt.actorName}` : '';
+  const actor = attempt.actorName
+    ? ` · ${attempt.source === 'mobile' || attempt.source === 'mobile_history' ? '司机' : '操作员'} ${attempt.actorName}`
+    : '';
   const scanned = attempt.scanVerified ? ' · 已扫码' : '';
   const reason = attempt.reason ? ` · 原因：${attempt.reason}` : '';
-  return <p className="text-sm text-text-secondary">
-    {source}{intent}{scanned}{actor}{reason} · {beijingTime(attempt.initiatedAt)}
-  </p>;
+  return (
+    <p className="text-sm text-text-secondary">
+      {source}
+      {intent}
+      {scanned}
+      {actor}
+      {reason} · {beijingTime(attempt.initiatedAt)}
+    </p>
+  );
 }
 
 /** 状态查询只读，补打由操作员单独发起。 */
-export function TicketPrintActions({ ticketId, autoPrint = false }: { ticketId: string; autoPrint?: boolean }) {
+export function TicketPrintActions({
+  ticketId,
+  autoPrint = false,
+}: {
+  ticketId: string;
+  autoPrint?: boolean;
+}) {
   return <TicketPrintControls key={ticketId} ticketId={ticketId} autoPrint={autoPrint} />;
 }
 
 function TicketPrintControls({ ticketId, autoPrint }: { ticketId: string; autoPrint: boolean }) {
   const { data, capabilities, busy, dispatch, loadPreview } = useWeighingStore();
-  const ticket = data.tickets.find(item => item.id === ticketId);
-  const canPrint = !!capabilities?.sites.some(site => site.canOperate) && capabilities.permissionCodes.includes('weighing:print');
+  const ticket = data.tickets.find((item) => item.id === ticketId);
+  const canPrint =
+    !!capabilities?.sites.some((site) => site.canOperate) &&
+    capabilities.permissionCodes.includes('weighing:print');
   const canReprint = capabilities?.permissionCodes.includes('weighing:reprint') ?? false;
-  const panelId = useId();
   const autoStarted = useRef(false);
   const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [printing, setPrinting] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [submittedAttempt, setSubmittedAttempt] = useState<string>();
-  const [checkedAttempt, setCheckedAttempt] = useState<string>();
-  const [verified, setVerified] = useState(false);
-  const [lastAttempt, setLastAttempt] = useState<Attempt>();
+  const [checkedAttempt, setCheckedAttempt] = useState<Attempt | null>(null);
+  const [reprintConfirmOpen, setReprintConfirmOpen] = useState(false);
+
   const pending = !!data.pending;
-  const printPending = data.pending?.operation === 'print' && data.pending.taskId === ticket?.taskId &&
-    (!data.pending.ticketId || data.pending.ticketId === ticketId);
   const unknown = ticket?.printStatus === 'unknown';
-  const attemptId = ticket?.lastPrintAttemptId;
-  const submitted = unknown && !!attemptId && submittedAttempt === attemptId;
-  const paperCheckReady = unknown && !!attemptId && checkedAttempt === attemptId;
   const canOperate = canPrint && ticket?.status === 'valid';
+  const unavailable = busy || printing || checking || (pending && data.pending?.operation !== 'print');
+  const unprinted = ticket?.printStatus === 'unprinted';
+  const canOfferReprint = canOperate && !pending && !unprinted && canReprint;
+  const atLimit = (ticket?.reprintCount ?? 0) >= MAX_REPRINTS;
+  const directReprint = canOfferReprint && !unknown && !atLimit;
 
   useEffect(() => {
-    if (!ticketId || !attemptId) { setLastAttempt(undefined); return; }
-    let active = true;
-    workflowApi.get<Attempt[]>(`/tickets/${ticketId}/print-attempts`)
-      .then(attempts => { if (active) setLastAttempt(attempts.find(item => String(item.id) === attemptId)); })
-      .catch(() => { if (active) setLastAttempt(undefined); });
-    return () => { active = false; };
-  }, [ticketId, attemptId, ticket?.printStatus]);
+    if (!unknown || !canOperate || open) return;
+    const timer = window.setInterval(() => {
+      void loadPreview(ticketId).catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [unknown, canOperate, open, ticketId, loadPreview]);
 
-  useEffect(() => {
-    if (!canOperate || !unknown || open || pending || printing) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        if (active) await loadPreview(ticketId);
-        if (active && useWeighingStore.getState().data.tickets.find(item => item.id === ticketId)?.printStatus === 'unknown') {
-          const attempt = await latestAttempt(ticketId);
-          if (active) setSubmittedAttempt(attempt?.status === 'initiated' ? String(attempt.id) : undefined);
-        }
-      } catch { /* 状态查询按钮可显示具体错误。 */ }
-      if (active) timer = setTimeout(poll, 1500);
-    }
-    void poll();
-    return () => { active = false; clearTimeout(timer); };
-  }, [canOperate, unknown, open, pending, printing, ticketId, loadPreview]);
-
-  async function print(intent: 'initial' | 'reprint') {
+  async function print(intent: 'initial' | 'reprint', overrideReason?: string) {
     setError('');
     setPrinting(true);
     try {
-      await dispatch({ type: 'startPrint', ticketId, intent, reason: intent === 'reprint' ? reason.trim() : '' });
-      const current = useWeighingStore.getState().data.tickets.find(item => item.id === ticketId);
-      setSubmittedAttempt(current?.lastPrintAttemptId);
-      setCheckedAttempt(undefined);
-      setVerified(false);
+      await dispatch({
+        type: 'startPrint',
+        ticketId,
+        intent,
+        reason: intent === 'reprint' ? (overrideReason ?? '操作员直接补打') : '',
+      });
       setOpen(false);
-      setReason('');
+      setReprintConfirmOpen(false);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '打印发起失败');
-    } finally { setPrinting(false); }
+    } finally {
+      setPrinting(false);
+    }
+  }
+
+  async function resolveUnknown(status: 'printed' | 'failed') {
+    setError('');
+    setPrinting(true);
+    try {
+      await dispatch({
+        type: 'resolvePrint',
+        ticketId,
+        printed: status === 'printed',
+        status,
+        reason: status === 'printed' ? '操作员现场核实：已出纸' : '操作员现场核实：未出纸',
+      });
+      setOpen(false);
+      setCheckedAttempt(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '核实打印结果失败');
+    } finally {
+      setPrinting(false);
+    }
   }
 
   useEffect(() => {
-    if (!autoPrint || autoStarted.current || !canOperate || ticket?.printStatus !== 'unprinted' || pending || busy) return;
+    if (!autoPrint || autoStarted.current || !canOperate || ticket?.printStatus !== 'unprinted' || pending || busy) {
+      return;
+    }
     autoStarted.current = true;
     void print('initial');
     // 仅由工作台本次明确成功的回磅触发。
@@ -124,60 +152,135 @@ function TicketPrintControls({ ticketId, autoPrint }: { ticketId: string; autoPr
     setOpen(true);
     setError('');
     setChecking(true);
-    setCheckedAttempt(undefined);
-    setVerified(false);
-    setReason('');
+    setCheckedAttempt(null);
     try {
-      if (printPending) await dispatch({ type: 'resolveSubmission' });
-      else await loadPreview(ticketId);
-      const current = useWeighingStore.getState().data.tickets.find(item => item.id === ticketId);
-      if (current?.printStatus === 'unknown') {
-        const attempt = await latestAttempt(ticketId);
-        if (!attempt) throw new Error('未查到当前打印尝试，请重新查询。');
-        setSubmittedAttempt(attempt.status === 'initiated' ? String(attempt.id) : undefined);
-        setCheckedAttempt(String(attempt.id));
-      }
+      await loadPreview(ticketId);
+      const attempts = await workflowApi.get<Attempt[]>(`/tickets/${ticketId}/print-attempts`);
+      const current = useWeighingStore.getState().data.tickets.find((item) => item.id === ticketId);
+      setCheckedAttempt(
+        attempts.find((attempt) => String(attempt.id) === current?.lastPrintAttemptId) ?? null,
+      );
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '查询打印结果失败');
-    } finally { setChecking(false); }
+    } finally {
+      setChecking(false);
+    }
   }
 
   if (!ticket) return null;
-  const unavailable = busy || printing || checking || (pending && !printPending);
-  const unprinted = ticket.printStatus === 'unprinted';
-  const label = printPending ? '查询打印发起结果'
-    : unprinted ? '打印本单' : unknown && !submitted ? '核实打印结果' : '查看打印状态';
-  const status = printPending ? '打印提交待核实' : submitted ? '已提交 · 待设备回执' : printStatusLabels[ticket.printStatus];
-  const canOfferReprint = canOperate && !pending && !unprinted && canReprint;
-  const canConfirmReprint = canOfferReprint && (!unknown || (paperCheckReady && verified));
-  const reasonId = `${panelId}-reason`;
+  const label = unprinted ? '打印本单' : '查看打印状态';
+  const status = printStatusLabels[ticket.printStatus];
 
-  return <div className="space-y-2">
-    <div className="flex flex-wrap items-center gap-2">
-      {canOperate && <Button variant={unprinted && !printPending ? 'primary' : 'secondary'} disabled={unavailable}
-        aria-expanded={!unprinted || printPending ? open : undefined}
-        aria-controls={open ? panelId : undefined}
-        onClick={() => {
-          if (unprinted && !printPending) { void print('initial'); return; }
-          void refresh();
-        }}>{label}</Button>}
-      <span role="status" className="text-sm text-text-secondary">{printing ? '正在提交打印任务' : checking ? '正在查询打印结果' : status}{ticket.reprintCount > 0 && ` · 补打 ${ticket.reprintCount} 次`}</span>
-    </div>
-    {lastAttempt && <AttemptOrigin attempt={lastAttempt} />}
-    {open && canOperate && <div id={panelId} className="space-y-2 rounded-control border border-border p-3">
-      {!!paperCheckReady && <p className="text-sm text-warning">请核对现场纸票与单号。补打可能重复出纸。</p>}
-      {paperCheckReady && canOfferReprint && <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={verified} disabled={unavailable} onChange={event => setVerified(event.target.checked)} />
-        已核实现场出纸情况
-      </label>}
-      {canConfirmReprint && <Field label="补打原因" htmlFor={reasonId} required>
-        <Input id={reasonId} disabled={unavailable} value={reason} onChange={event => setReason(event.target.value)} />
-      </Field>}
-      <div className="flex flex-wrap gap-2">
-        {canConfirmReprint && <Button disabled={unavailable || !reason.trim()} onClick={() => void print('reprint')}>确认补打</Button>}
-        <Button variant="ghost" disabled={checking || printing} onClick={() => setOpen(false)}>收起</Button>
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {canOperate && (
+          <Button
+            variant={unprinted ? 'primary' : 'secondary'}
+            disabled={unavailable}
+            aria-expanded={!unprinted ? open : undefined}
+            onClick={() => {
+              if (unprinted) {
+                void print('initial');
+                return;
+              }
+              void refresh();
+            }}
+          >
+            {printing && unprinted ? '正在提交打印' : label}
+          </Button>
+        )}
+        {directReprint && (
+          <Button
+            variant="secondary"
+            disabled={unavailable}
+            onClick={() => setReprintConfirmOpen(true)}
+          >
+            补打
+          </Button>
+        )}
+        <span role="status" className="text-sm text-text-secondary">
+          {printing ? '正在提交打印任务' : checking ? '正在查询打印结果' : status}
+          {ticket.reprintCount > 0 && ` · 补打 ${ticket.reprintCount} 次`}
+          {atLimit && ' · 已达补打上限'}
+        </span>
       </div>
-    </div>}
-    {error && <p role="alert" className="text-sm text-error">{error}</p>}
-  </div>;
+      {checkedAttempt && <AttemptOrigin attempt={checkedAttempt} />}
+      {open && canOperate && (
+        <div className="space-y-2 rounded-control border border-border p-3">
+          {unknown && checkedAttempt ? (
+            <>
+              <p className="text-sm text-warning">请核对现场纸票与单号。未出纸时才能继续补打。</p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" disabled={unavailable} onClick={() => void resolveUnknown('printed')}>
+                  已出纸
+                </Button>
+                <Button variant="danger" disabled={unavailable} onClick={() => void resolveUnknown('failed')}>
+                  未出纸
+                </Button>
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-text-secondary">
+              {checking
+                ? '正在查询厂端打印状态…'
+                : unknown
+                  ? '暂未查到可核实的打印尝试，请稍后重新查询。'
+                  : `当前打印状态：${status}。需要再次出纸时请点击上方“补打”。`}
+            </p>
+          )}
+          <Button variant="ghost" disabled={checking || printing} onClick={() => setOpen(false)}>
+            收起
+          </Button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-error">
+          {error}
+        </p>
+      )}
+
+      <Dialog
+        open={reprintConfirmOpen}
+        onOpenChange={(next) => {
+          if (!printing) setReprintConfirmOpen(next);
+        }}
+        trapFocus
+        restoreFocus
+        lockScroll
+        closeOnEscape={!printing}
+        closeOnOverlayClick={!printing}
+      >
+        <DialogOverlay />
+        <DialogContent className="workbench-modal max-w-[440px]">
+          <DialogHeader>
+            <div>
+              <DialogTitle>确认补打</DialogTitle>
+              <DialogDescription>
+                将再次发送到厂端打印机，可能重复出纸。请确认单号 {ticket.ticketNo || ticketId}。
+              </DialogDescription>
+            </div>
+          </DialogHeader>
+          <DialogBody>
+            <p className="text-sm text-text-secondary">
+              本次补打会记录操作员和系统原因，无需再填写补打原因。
+            </p>
+          </DialogBody>
+          <DialogFooter>
+            <Button disabled={printing} onClick={() => setReprintConfirmOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              disabled={printing || !directReprint}
+              aria-busy={printing}
+              onClick={() => void print('reprint', '操作员直接补打')}
+            >
+              {printing ? '正在提交…' : '确认补打'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
 }

@@ -12,6 +12,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const maxPrintReprints = 5
+
 func (r *Repository) PrintAttempts(ctx context.Context, id int64) ([]PrintAttempt, error) {
 	if _, err := findOne[Ticket](r.db.WithContext(ctx), id); err != nil {
 		return nil, err
@@ -101,7 +103,7 @@ func (r *Repository) StartPrint(ctx context.Context, id int64, in PrintInput, e 
 		if source == "" {
 			source = "factory"
 		}
-		if source != "factory" && source != "mobile" {
+		if source != "factory" && source != "mobile" && source != "mobile_history" {
 			return out, ErrInvalid
 		}
 		if lookup.RowsAffected == 0 {
@@ -126,8 +128,8 @@ func (r *Repository) StartPrint(ctx context.Context, id int64, in PrintInput, e 
 			if err := tx.Model(&PrintAttempt{}).Where("ticket_id=? AND intent='reprint'", id).Count(&reprintCount).Error; err != nil {
 				return out, err
 			}
-			if reprintCount >= 2 {
-				return out, RejectionError("补打次数已达上限，最多补打2次")
+			if reprintCount >= maxPrintReprints {
+				return out, RejectionError("补打次数已达上限，最多补打5次")
 			}
 			if !in.AllowReprint {
 				return out, ErrForbidden
@@ -273,7 +275,9 @@ func (r *Repository) AgentPrintResult(ctx context.Context, scaleCode string, in 
 		if err != nil {
 			return err
 		}
-		if attempt.ClosedAt != nil && attempt.ResolutionSource != "driver" {
+		if attempt.ClosedAt != nil {
+			// Operator/driver verification is final; a late device reply must
+			// never overwrite the paper result.
 			return nil
 		}
 		ticket, err := findOne[Ticket](tx, attempt.TicketID)
@@ -291,9 +295,11 @@ func (r *Repository) AgentPrintResult(ctx context.Context, scaleCode string, in 
 		now := time.Now().UTC()
 		attempt.Status = in.Status
 		attempt.ResolutionSource = "agent"
-		attempt.ResolvedAt = &now
-		attempt.ClosedAt = &now
 		attempt.CloseReason = in.Reason
+		if in.Status != "unknown" {
+			attempt.ResolvedAt = &now
+			attempt.ClosedAt = &now
+		}
 		if err := tx.Save(&attempt).Error; err != nil {
 			return err
 		}
@@ -308,20 +314,21 @@ func (r *Repository) AgentPrintResult(ctx context.Context, scaleCode string, in 
 }
 
 type printSyncRow struct {
-	ID             int64
-	TicketNo       string
-	AttemptNo      int64
-	Intent         string
-	Status         string
-	Source         string
-	ActorName      string
-	Reason         string
-	ScanVerified   bool
-	CloudRequestID string
-	InitiatedAt    time.Time
-	ResolvedAt     *time.Time
-	Resolution     string
-	CloseReason    string
+	ID              int64
+	TicketNo        string
+	AttemptNo       int64
+	Intent          string
+	Status          string
+	Source          string
+	ActorName       string
+	Reason          string
+	ScanVerified    bool
+	CloudRequestID  string
+	InitiatedAt     time.Time
+	ResolvedAt      *time.Time
+	Resolution      string
+	CloseReason     string
+	OutboxUpdatedAt time.Time
 }
 
 func (r *Repository) DuePrintSyncs(ctx context.Context, limit int) ([]PrintAttemptSync, error) {
@@ -332,7 +339,7 @@ func (r *Repository) DuePrintSyncs(ctx context.Context, limit int) ([]PrintAttem
 	err := r.db.WithContext(ctx).Table("wb_print_attempt p").
 		Select(`p.id, k.ticket_no, p.attempt_no, p.intent, p.status, p.source, p.actor_name,
 			p.reason, p.scan_verified, p.cloud_request_id, p.initiated_at, p.resolved_at,
-			p.resolution_source AS resolution, p.close_reason`).
+			p.resolution_source AS resolution, p.close_reason, o.updated_at AS outbox_updated_at`).
 		Joins("JOIN wb_print_sync_outbox o ON o.attempt_id = p.id").
 		Joins("JOIN wb_ticket k ON k.id = p.ticket_id").
 		Where("o.synced_at IS NULL").
@@ -347,16 +354,24 @@ func (r *Repository) DuePrintSyncs(ctx context.Context, limit int) ([]PrintAttem
 			Intent: row.Intent, Status: row.Status, Source: row.Source, ActorName: row.ActorName,
 			Reason: row.Reason, ScanVerified: row.ScanVerified, CloudRequestID: row.CloudRequestID,
 			InitiatedAt: row.InitiatedAt, ResolvedAt: row.ResolvedAt, Resolution: row.Resolution,
-			CloseReason: row.CloseReason,
+			CloseReason: row.CloseReason, OutboxUpdatedAt: row.OutboxUpdatedAt,
 		})
 	}
 	return out, nil
 }
 
-func (r *Repository) MarkPrintSynced(ctx context.Context, attemptID int64, failure string) error {
-	values := map[string]any{"last_error": strings.TrimSpace(failure), "attempts": gorm.Expr("attempts + 1"), "updated_at": time.Now().UTC()}
-	if failure == "" {
-		values["synced_at"] = time.Now().UTC()
+func (r *Repository) MarkPrintSynced(ctx context.Context, attemptID int64, expectedUpdatedAt time.Time, failure string) error {
+	if strings.TrimSpace(failure) == "" {
+		// Only clear the dirty marker if no newer status was queued after this
+		// snapshot was read. Otherwise leave it dirty for the next loop.
+		return r.db.WithContext(ctx).Table("wb_print_sync_outbox").
+			Where("attempt_id = ? AND updated_at = ?", attemptID, expectedUpdatedAt).
+			Update("synced_at", time.Now().UTC()).Error
+	}
+	values := map[string]any{
+		"last_error": strings.TrimSpace(failure),
+		"attempts":   gorm.Expr("attempts + 1"),
+		"updated_at": time.Now().UTC(),
 	}
 	return r.db.WithContext(ctx).Table("wb_print_sync_outbox").Where("attempt_id=?", attemptID).Updates(values).Error
 }

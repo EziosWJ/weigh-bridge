@@ -350,7 +350,7 @@ func (h *Hub) receive(c *connection, m p.Message) error {
 		if !ok || id != result.AttemptID {
 			return nil
 		}
-		if result.Status != "printed" && result.Status != "failed" {
+		if result.Status != "printed" && result.Status != "failed" && result.Status != "unknown" {
 			return errors.New("invalid print result")
 		}
 		if len(result.Reason) > 2000 {

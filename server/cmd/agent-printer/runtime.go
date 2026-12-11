@@ -145,7 +145,7 @@ func (r *deviceRuntime) testCameras(ctx context.Context, _ string) (p.CameraTest
 	defer done()
 	return (agentcamera.Client{Config: cfg}).Test(child), nil
 }
-func (r *deviceRuntime) printWorker(ctx context.Context, state, pause string, requests <-chan devicePrint, unavailable func(agentprinter.Request)) {
+func (r *deviceRuntime) printWorker(ctx context.Context, state, pause string, requests <-chan devicePrint, report func(agentprinter.Request, string, string)) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -154,10 +154,15 @@ func (r *deviceRuntime) printWorker(ctx context.Context, state, pause string, re
 			request := job.request
 			child, cfg, _, done, err := r.acquireGeneration(ctx, true, job.generation)
 			if err != nil {
-				unavailable(request)
+				if report != nil {
+					report(request, "failed", "设备执行已停止，未提交打印")
+				}
 				continue
 			}
-			handlePrint(child, cfg, state, cfg.Queue, pause, request)
+			status, reason := handlePrint(child, cfg, state, cfg.Queue, pause, request)
+			if report != nil {
+				report(request, status, reason)
+			}
 			done()
 		}
 	}
