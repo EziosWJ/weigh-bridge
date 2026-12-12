@@ -32,6 +32,13 @@
 - 云端迁移 `00038_grain_outbound_admission_hold.sql` 和 seed `00034_grain_outbound_admission_hold.sql`；部署时把遗留未扫码 `first_qr_ready` 置为过期，保留 `first_recorded` 任务。
 - 验证：云端 `go test ./...`、`go vet ./...`、隔离 PostgreSQL 占秤互斥/过期/强制释放回归通过；厂端 `go test ./...`、`go vet ./...`、Web lint/build 通过；小程序 typecheck、stylelint、`build:development` 通过。真实扫码枪、现场仪表和双端联调待部署验收。
 
+## 2026-11-27 工作台可选暗色模式
+
+- 独立工作台顶栏新增太阳／月亮切换按钮，默认浅色；选择写入 `localStorage` 的 `weighbridge.workbench.theme`，刷新后保留，离开工作台自动移除主题属性，不影响后台页面和后台窗口。
+- 工作台样式收敛为 `--wb-*` 主题令牌（画布、顶栏、卡片、边框、正文、强调色和状态色），暗色值由 `html[data-workbench-theme="dark"]` 覆盖；同一作用域同步覆盖 `--color-*` 语义令牌，使核对弹窗、运输资料、完成弹窗、人工补单、过磅单抽屉、临时主体弹窗以及按钮、输入、选择、表格和焦点样式一并反色。仪表改为深灰金属框与深色 LCD 屏，实时视频区域保持深色。
+- 验证：`npm run lint`、`npm run build` 通过；新增 `npm run test:weighing:theme` 覆盖默认浅色、切换暗色、卡片与顶栏令牌、弹窗继承、`localStorage` 持久化、刷新恢复、切回浅色、1366／1280／1100／1024／390px 无横向溢出和顶栏高度。既有工作台回归（核心单测、过磅单抽屉与票面、布局、复核、净重扣减、人工补单、查询、抓拍、摄像头）通过；`test:weighing:smoke`、`standalone`、`invalid-original` 停在 `.plate-entry` 宽度 ≤360px 断言，该断言在未含本改动的 `e7cd689` 干净工作树同样失败，属既有问题。
+- 浏览器验证使用本地模拟工作台夹具；真实磅房强光／夜间观感、真实仪表与现场设备尚未验收。
+
 ## 2026-11-27 工作台柔和浅灰一体配色调和（方案 1）
 
 - 为消除顶栏、监控占位与深色仪表同纯白卡片之间的强黑白反差，工作台配色收敛为柔和 4 层浅灰阶：雾灰画布（`#E8EEF5`）、柔白微阴影卡片（`#FCFDFE`，边框 `#D6E0EB`）、52px 柔和浅灰白顶栏（`#F7F9FC` 配白底描边按钮与浅绿／浅琥珀 Agent 胶囊）。

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { FilePlus2, FileText, Maximize, Minimize, Monitor, Scale } from 'lucide-react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { FilePlus2, FileText, Maximize, Minimize, Monitor, Moon, Scale, Sun } from 'lucide-react';
 import { Outlet, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { buttonStyles } from '@/components/ui/button-styles';
@@ -14,6 +14,7 @@ import './workbench.css';
 import { WorkbenchEntry } from './workbench-entry';
 import { TicketDrawer } from './ticket-drawer';
 import { ManualSupplementDialog } from './manual-supplement-dialog';
+import { applyWorkbenchTheme, clearWorkbenchTheme, readWorkbenchTheme, saveWorkbenchTheme, type WorkbenchTheme } from './workbench-theme';
 
 export function WorkbenchShell() {
   const capabilities=useWeighingStore(s=>s.capabilities);
@@ -37,6 +38,7 @@ export function WorkbenchShell() {
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
   const [ticketsOpen, setTicketsOpen] = useState(false);
   const [releasing, setReleasing] = useState(false);
+  const [theme, setTheme] = useState<WorkbenchTheme>(readWorkbenchTheme);
   const [takeoverOpen, setTakeoverOpen] = useState(false);
   const [takeoverReason, setTakeoverReason] = useState('');
   const [supplementOpen, setSupplementOpen] = useState(false);
@@ -50,6 +52,11 @@ export function WorkbenchShell() {
     document.addEventListener('fullscreenchange', update);
     return () => { document.removeEventListener('fullscreenchange', update); if (window.name === name) window.name = previousName; };
   }, [scaleCode]);
+  useLayoutEffect(() => {
+    applyWorkbenchTheme(theme);
+    saveWorkbenchTheme(theme);
+    return clearWorkbenchTheme;
+  }, [theme]);
   if(!routeScale)return <WorkbenchEntry />;
   if(ready&&(!scale?.canOperate||!capabilities?.permissionCodes.some(code => code === 'weighing:confirm' || code === 'weighing:manual-supplement')))return <div className="p-6" role="alert">无本厂地磅称重操作权限。<a href="/weighing/tasks" className="text-primary underline">返回后台查询</a></div>;
   if(!ready)return <p role="status" className="p-6">正在核对本厂操作权限…</p>;
@@ -82,6 +89,9 @@ export function WorkbenchShell() {
           try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
           catch { toast.error('浏览器未允许全屏，请使用浏览器全屏功能或重试。'); }
         }}>{fullscreen ? <Minimize className="h-4 w-4" aria-hidden /> : <Maximize className="h-4 w-4" aria-hidden />}{fullscreen ? '退出全屏' : '全屏'}</Button>
+        <Button size="sm" variant="secondary" className="workbench-theme-toggle" aria-label="暗色模式" aria-pressed={theme === 'dark'} title={theme === 'dark' ? '切换为浅色模式' : '切换为暗色模式'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+          {theme === 'dark' ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
+        </Button>
       </nav>
     </header>
     <main id="main-content" className="workbench-content"><Outlet key={resetAt || 'initial'} /></main>

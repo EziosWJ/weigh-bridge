@@ -34,6 +34,7 @@
     "test:local-management": "node tests/local-management.mjs",
     "test:sync-detail": "node tests/sync-detail.mjs",
     "test:manual-supplement": "node tests/manual-supplement-entry.mjs",
+    "test:weighing:theme": "node tests/workbench-theme.mjs",
     "test:camera-management": "node tests/camera-management.mjs"
   },
   "dependencies": {
