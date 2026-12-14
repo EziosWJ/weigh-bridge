@@ -285,6 +285,10 @@ try {
   for (const text of [tickets[0].ticketNo, '川A12345', '22.625 吨']) {
     await voidDialog.getByText(text, {exact: true}).waitFor();
   }
+  assert.equal(await voidDialog.getByRole('button', {name: '确认作废'}).isDisabled(), false);
+  const voidReason = voidDialog.locator('#ticket-operation-reason');
+  assert.equal(await voidReason.inputValue(), '现场核实后作废（操作人：管理员/admin）');
+  await voidReason.fill('');
   assert.equal(await voidDialog.getByRole('button', {name: '确认作废'}).isDisabled(), true);
   await voidDialog.getByRole('button', {name: '取消', exact: true}).click();
 

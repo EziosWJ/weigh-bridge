@@ -10,6 +10,7 @@ import { useAuthStore } from '@/store/auth-store';
 import { useWeighingStore } from '@/store/weighing-store';
 import { roleLabels } from '@/types/weighing';
 import { WORKBENCH_WINDOW,workbenchWindow } from '@/lib/workbench-window';
+import { reasonWithOperator } from '@/lib/operator-reason';
 import './workbench.css';
 import { WorkbenchEntry } from './workbench-entry';
 import { TicketDrawer } from './ticket-drawer';
@@ -76,7 +77,7 @@ export function WorkbenchShell() {
         {canSupplement && <Button size="sm" variant="secondary" onClick={() => setSupplementOpen(true)}><FilePlus2 className="h-4 w-4" aria-hidden />人工补单</Button>}
         {canReadTickets && <Button size="sm" variant="secondary" className="workbench-management-link" aria-haspopup="dialog" aria-expanded={ticketsOpen} title="打开过磅单列表" onClick={() => setTicketsOpen(true)}><FileText className="h-4 w-4" aria-hidden />过磅单</Button>}
         <a className={buttonStyles({ size: 'sm', variant: 'secondary', className: 'workbench-management-link' })} href="/weighing/tasks" target="weighbridge-management"><Monitor className="h-4 w-4" aria-hidden />后台查询</a>
-        {owner === 'other' && capabilities?.permissionCodes.includes('weighing:takeover') && <Button size="sm" className="workbench-takeover-button" onClick={() => setTakeoverOpen(true)}>接管操作权</Button>}
+        {owner === 'other' && capabilities?.permissionCodes.includes('weighing:takeover') && <Button size="sm" className="workbench-takeover-button" onClick={() => { setTakeoverReason(reasonWithOperator('现场需要接管称重台', user)); setTakeoverOpen(true); }}>接管操作权</Button>}
         {owner === 'self' && <Button size="sm" variant="ghost" disabled={!!pending || releasing} aria-busy={releasing} title={pending ? '提交流程处理中，暂不能释放操作权' : undefined} onClick={() => {
           if (pending || releasing) return;
           setReleasing(true);

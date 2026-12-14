@@ -22,6 +22,8 @@ import { Button } from "@/components/ui/button";
 import { buttonStyles } from "@/components/ui/button-styles";
 import { Input } from "@/components/ui/input";
 import { useWeighingStore } from "@/store/weighing-store";
+import { useAuthStore } from "@/store/auth-store";
+import { reasonWithOperator } from "@/lib/operator-reason";
 import { beijingTime } from "@/lib/weighing/query";
 import { formatDateTime } from "@/lib/datetime";
 import { reconcileLabels, ticketSyncLabel } from "./sync/labels";
@@ -118,6 +120,7 @@ export function WeighingTicketDetailPage() {
   const [operation, setOperation] = useState<"void" | null>(null);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const currentUser = useAuthStore(state => state.user);
   const busy = useWeighingStore(state => state.busy);
   const [error, setError] = useState("");
   const ticket = data.tickets.find((item) => item.id === id);
@@ -145,7 +148,7 @@ export function WeighingTicketDetailPage() {
       setReopenOpen(true);
       return;
     }
-    setReason(""); setError(""); setOperation(next);
+    setReason(reasonWithOperator("现场核实后作废", currentUser)); setError(""); setOperation(next);
   }
 
   async function submitOperation() {

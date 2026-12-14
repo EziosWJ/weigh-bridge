@@ -22,6 +22,7 @@ import type { ApiPageResult } from '@/types/api';
 import { taskStatusLabels, type PlateEvidence, type NetAdjustmentInput, type NetAdjustmentsInput, type TaskInput, type TransportTask, type WeightValues, type WeighingCommand, type WeighingState, type TripCandidate, type TripCandidateResult, type TaskTripBasis, type TaskTripCloudStatus, type TripDeduction } from '@/types/weighing';
 import { useTransportDirections } from '@/hooks/use-transport-directions';
 import { sameWeighingReview } from '@/lib/weighing/review';
+import { reasonWithOperator } from '@/lib/operator-reason';
 import { formatWeight, formatWeightValue, weightValues } from '@/lib/weighing/weights';
 import { BusinessDirectionControl, BusinessRequiredFields, BusinessSupplementaryFields } from './shared';
 import { isAvailableParty, tripSupplierProblem } from './business-options';
@@ -111,6 +112,7 @@ function WorkbenchContent() {
   const navigate = useNavigate();
   const { data, dispatch, releaseOperation, storageError, syncNotice, capabilities, busy, device } = useWeighingStore();
   const userName = useAuthStore(state => state.user?.nickname || state.user?.username || '');
+  const currentUser = useAuthStore(state => state.user);
   const plateInput = useRef<HTMLInputElement>(null);
   const [plateValidation, setPlateValidation] = useState('');
   const [lookupError, setLookupError] = useState('');
@@ -956,7 +958,7 @@ function WorkbenchContent() {
         <span>{mobileHold.plate || '手机端车辆'}{mobileHold.mobileAccount ? ` · ${mobileHold.mobileAccount}` : ''} · 锁定 {formatWeightValue(mobileHold.weightMilliTonne / 1000)} 吨</span>
         <span className="workbench-mobile-hold__countdown">{mobileHoldCountdown(mobileHold, holdNow, holdSeenAt)}{mobileHold.status === 'claimed' && mobileHold.claimExpired ? ' · 已超时，可强制释放' : ''}</span>
       </div>
-      {canForceRelease && <Button size="sm" variant="secondary" className="workbench-mobile-hold__release" onClick={() => { setReleaseReason(''); setReleaseOpen(true); }}>强制释放</Button>}
+      {canForceRelease && <Button size="sm" variant="secondary" className="workbench-mobile-hold__release" onClick={() => { setReleaseReason(reasonWithOperator('手机端称重台长时间未释放', currentUser)); setReleaseOpen(true); }}>强制释放</Button>}
     </section>}
     <div className={`weighing-station weighing-camera-${cameraSize}`}>
       <DeviceCameraPanel scaleCode={capabilities?.localScaleCode || params.get('scale') || ''} scenePlate={confirmedRecord?.capture?.plateEvidence?.scenePlate ?? recognition?.scenePlate ?? data.draftPlateEvidence?.scenePlate} size={cameraSize} onSizeChange={setCameraSize} capture={confirmedRecord?.capture ?? (sampleReady ? data.capture : undefined)} saved={!!confirmedRecord} />

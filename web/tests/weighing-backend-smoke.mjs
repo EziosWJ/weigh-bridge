@@ -668,6 +668,10 @@ try {
   await readerPage.goto(`${web}/weighing/workbench?scale=WB01`);
   assert.equal(await readerPage.getByRole('button',{name:'采集重量',exact:true}).isDisabled(),true,'其他账号持有会话时必须禁用采集');
   await readerPage.getByRole('button',{name:'接管操作权',exact:true}).click();
+  const takeoverReason = readerPage.locator('#takeover-reason');
+  assert.match(await takeoverReason.inputValue(), /^现场需要接管称重台（操作人：/);
+  assert.equal(await readerPage.getByRole('button',{name:'确认接管',exact:true}).isDisabled(),false,'默认接管原因应可直接提交');
+  await takeoverReason.fill('');
   assert.equal(await readerPage.getByRole('button',{name:'确认接管',exact:true}).isDisabled(),true,'接管原因必填');
   await readerPage.locator('#takeover-reason').fill('现场操作员接管验证');
   await readerPage.getByRole('button',{name:'确认接管',exact:true}).click();
