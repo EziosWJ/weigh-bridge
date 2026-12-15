@@ -358,6 +358,75 @@ tasks:
     cmds:
       - node scripts/check-local-release.mjs '{{.PACKAGE_DIR}}'
 
+  deploy:init:
+    desc: 交互配置本机厂端部署信息（SITE=<厂端>）
+    env:
+      SITE: '{{.SITE | default .site | default ""}}'
+    cmds:
+      - bash scripts/deploy/run.sh init
+
+  deploy:
+    desc: 一键部署已有厂端（SITE=<厂端> COMPONENT=server|agent|all）
+    env:
+      SITE: '{{.SITE | default .site | default ""}}'
+      COMPONENT: '{{.COMPONENT | default .component | default ""}}'
+      FORCE: '{{.FORCE | default .force | default ""}}'
+    cmds:
+      - bash scripts/deploy/run.sh deploy
+
+  deploy:check:
+    desc: 只读预检厂端部署条件
+    env:
+      SITE: '{{.SITE | default .site | default ""}}'
+    cmds:
+      - bash scripts/deploy/run.sh check
+
+  deploy:status:
+    desc: 查看厂端版本、服务和迁移状态
+    env:
+      SITE: '{{.SITE | default .site | default ""}}'
+    cmds:
+      - bash scripts/deploy/run.sh status
+
+  deploy:history:
+    desc: 查看厂端发布与备份记录
+    env:
+      SITE: '{{.SITE | default .site | default ""}}'
+    cmds:
+      - bash scripts/deploy/run.sh history
+
+  deploy:backup:
+    desc: 手动备份厂端数据库、配置和账本
+    env:
+      SITE: '{{.SITE | default .site | default ""}}'
+    cmds:
+      - bash scripts/deploy/run.sh backup
+
+  deploy:rollback:
+    desc: 回滚厂端 release（仅数据库版本兼容时）
+    env:
+      SITE: '{{.SITE | default .site | default ""}}'
+      VERSION: '{{.VERSION | default .version | default ""}}'
+    cmds:
+      - bash scripts/deploy/run.sh rollback
+
+  deploy:list:
+    desc: 列出本机已配置的厂端
+    cmds:
+      - bash scripts/deploy/run.sh list
+
+  deploy:config:
+    desc: 校验本机厂端部署配置
+    env:
+      SITE: '{{.SITE | default .site | default ""}}'
+    cmds:
+      - bash scripts/deploy/run.sh config
+
+  deploy:test:
+    desc: 运行部署脚本单元测试
+    cmds:
+      - python3 -B -m unittest discover -s scripts/deploy -p 'test_*.py' -v
+
   test:
     summary: Run the default test suite
     deps:

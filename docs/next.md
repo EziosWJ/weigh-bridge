@@ -1,5 +1,14 @@
 # 当前实现、验证与剩余工作
 
+## 2026-12-15 厂端一键部署配置与命令
+
+- 新增多厂端一键部署：`task deploy:init` 交互保存 `.deploy/<厂端>.env`（`0600`，`/.deploy/` 已忽略）；`task deploy SITE=<厂端> COMPONENT=server|agent|all` 完成预检、增量构建、只上传变化文件、数据库备份、待执行迁移、切换 `current`、启动/重启和健康检查；不重复运行测试。
+- `server` 组件对应业务服务（含内嵌 Web）、migrate 和串口 Agent；`agent` 组件对应打印 Agent；Web 更新通过重建 `weighbridge-server` 完成，没有独立前端进程。
+- 远端使用 `releases/<部署ID>` + `current` 符号链接和用户级／系统级 systemd，保留 `configs`、`agent.env`、Agent `state/`；数据库默认 `pg_dump -Fc` + `pg_restore -l` 校验，`data/` 图片和临时库还原演练默认关闭。
+- 迁移前默认检查最近 24 小时未决打印和活跃称重台并阻止部署，`FORCE=true` 可显式覆盖；数据库已变更或状态无法确认时写 `.deployment/blocked.json`，禁止自动用旧库覆盖。回滚只切换数据库版本兼容的旧 release，不恢复旧库。
+- 新增 `scripts/deploy/client.py`、`remote.py`、`run.sh`、`test_deploy.py`、`deploy/site.env.example`，以及 `Taskfile.yml` 的 `deploy:*` 任务、项目技能 `.agents/skills/weighbridge-deploy/SKILL.md` 和[厂端一键部署](device/one-click-deployment.md)文档。
+- 验证：`task deploy:test` 16 项单元测试通过（配置校验与权限、SSH 密码不进入 argv/askpass 文件、YAML/迁移版本解析、release 构建、备份内容、切换 release、无变化跳过、失败/成功记录路径的基础覆盖）；`task deploy:list`、`task deploy:config SITE=<临时配置>` 验证 Taskfile 集成；`client.py`／`remote.py` 通过 `py_compile`。使用临时目录和假 systemd/数据库替身验证，**尚未对真实厂端执行远端部署、迁移、备份或回滚**；首次现场使用应选择维护窗口，先运行 `task deploy:check`，并保留现场手工备份。
+
 ## 2026-12-10 10.126.126.2（fcc-com-02）增量部署
 
 - 将最新 `c54107f` 的 Server/Agent/migrate 部署到 `10.126.126.2` 的 `/opt/fcc`；只做增量迁移 schema 45→50、seed 33→35（新增手机交接、扫码枪、移动打印表/列/菜单和扫码枪单例），未删除或改写现有业务数据。迁移前后 `wb_ticket=377`、`wb_transport_task=395`、`wb_weigh_record=772`、`wb_print_attempt=401` 完全一致，空标题单据为 0。

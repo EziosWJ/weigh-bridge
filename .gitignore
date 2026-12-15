@@ -9,3 +9,5 @@ bootstrap-password.txt
 maintenance.json
 maintenance.jsonl
 __pycache__/
+# Local multi-site deployment configs and credentials.
+/.deploy/

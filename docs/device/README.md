@@ -5,6 +5,7 @@
 | 用途 | 入口与适用范围 |
 | --- | --- |
 | 已交付版本安装、启停及恢复 | [本厂部署](local-deployment.md)、[Agent 运行](../../agent/README.md)；核对各页版本说明 |
+| 已安装厂端一键升级 | [厂端一键部署](one-click-deployment.md)；首次装机仍走本厂部署 |
 | 设备维护与本机恢复 | [局域网维护](agent-remote-maintenance.md)、[本机恢复与权限](agent-local-maintenance.md)；旧独立维护服务仅用于已有旧部署 |
 | 协议 | [Agent—Server 契约](../../protocol/v1.md)；v1 历史事实与 v2 当前契约分开阅读 |
 | D12 解析及现场参数 | [接入指导](keli-d12-agent-integration-guide.md)、[串口联调及带载原始报文](keli-d12-rs232-blog.md)；原始帧核验不替代完整业务验收 |

@@ -11,6 +11,10 @@
 
 每厂本地自治的最终职责以总规格正文为准；实现、软件验证和现场验收分别记录在当前状态。历史文档不作为隐含需求；文档权威位置和更新规则见[开发基线](docs/development-baseline.md)。
 
+## 厂端一键部署
+
+用户要求更新已安装厂端的 Server、内嵌 Web、Agent 或串口 Agent 时，使用项目技能 [weighbridge-deploy](.agents/skills/weighbridge-deploy/SKILL.md)。首次缺少本机配置时交互运行 `task deploy:init`，配置只存 `.deploy/<厂端>.env`（`0600`，已忽略）。日常在仓库根目录执行 `task deploy SITE=<厂端> COMPONENT=server|agent|all`；Web 内嵌在 Server 中，更新 Web 等同更新 Server。默认包含备份、迁移、启动和验证，不重复跑测试。多个厂端必须指定 SITE。只读检查用 `task deploy:check`，状态与历史用 `deploy:status`／`deploy:history`。断线先查历史和状态；出现 `.deployment/blocked.json` 时先人工核对，禁止自动用旧库覆盖。首次装机仍使用 `install.sh`，不属于一键升级。完整说明见[厂端一键部署](docs/device/one-click-deployment.md)。
+
 ## 开发约定
 
 1. 新业务模块遵守现有代码组织与命名；Go 沿用 handler/service/repository/model 分层及 app 装配，Web 复用 src/api、pages、components、store、types 与既有页面 Pattern。先理解同类模块，避免未经要求的大规模重构。
