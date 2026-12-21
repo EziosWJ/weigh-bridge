@@ -426,8 +426,8 @@ func normalizeWeightFormatInput(value string) (string, error) {
 }
 
 func normalizeTextTemplate(value string) string {
-	if strings.EqualFold(strings.TrimSpace(value), TextTemplateSimple) {
-		return TextTemplateSimple
+	if matched, ok := lookupTextTemplate(value); ok {
+		return matched
 	}
 	return TextTemplateDetailed
 }
@@ -437,10 +437,10 @@ func normalizeTextTemplateInput(value string) (string, error) {
 	if trimmed == "" {
 		return TextTemplateDetailed, nil
 	}
-	if trimmed != TextTemplateDetailed && trimmed != TextTemplateSimple {
-		return "", ErrInvalid
+	if matched, ok := lookupTextTemplate(trimmed); ok {
+		return matched, nil
 	}
-	return trimmed, nil
+	return "", ErrInvalid
 }
 
 func boolText(v bool) string {

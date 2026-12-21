@@ -634,6 +634,49 @@ func TestWeightTextSimpleTemplateIsOneBoldSentence(t *testing.T) {
 	}
 }
 
+func TestWeightTextAdditionalConciseTemplates(t *testing.T) {
+	first := &WeighCard{
+		StageCode: "first", Stage: "首磅", Plate: "晋A12345", Business: "入厂卸货",
+		Material: "高粱 / 一级", MaterialName: "高粱", PartyLabel: "供货方", PartyName: "供货方甲",
+		WeightLabel: "毛重", Reading: "30.125",
+	}
+	if got, want := formatWeightText(first, TextTemplateSimpleMaterial), "**晋A12345** 首磅完成，物料 高粱，**毛重 30.125 吨**。"; got != want {
+		t.Fatalf("simple-material first = %q, want %q", got, want)
+	}
+	if got, want := formatWeightText(first, TextTemplateSimpleMaterialParty), "**晋A12345** 首磅完成，物料 高粱，供货方 供货方甲，**毛重 30.125 吨**。"; got != want {
+		t.Fatalf("simple-material-party first = %q, want %q", got, want)
+	}
+	outbound := &WeighCard{
+		StageCode: "first", Stage: "首磅", Plate: "晋A88888", Business: "出厂装货",
+		Material: "高粱 / 散装", MaterialName: "高粱", PartyLabel: "收货方", PartyName: "收货方甲",
+		WeightLabel: "皮重", Reading: "12.5",
+	}
+	if got, want := formatWeightText(outbound, TextTemplateSimpleMaterialParty), "**晋A88888** 首磅完成，物料 高粱，收货方 收货方甲，**皮重 12.5 吨**。"; got != want {
+		t.Fatalf("outbound simple-material-party first = %q, want %q", got, want)
+	}
+	second := &WeighCard{
+		StageCode: "second", Stage: "回磅", Plate: "晋A12345", Business: "入厂卸货",
+		Material: "高粱 / 一级", MaterialName: "高粱", PartyLabel: "供货方", PartyName: "供货方甲",
+		WeightLabel: "净重", Reading: "17", Gross: "31", Tare: "12.5",
+		StageWeightLabel: "皮重", StageWeight: "12.5", Net: "17",
+	}
+	if got, want := formatWeightText(second, TextTemplateSimpleMaterial), "**晋A12345** 回磅完成，物料 高粱，**回磅重量（皮重） 12.5 吨**，**净重 17 吨**。"; got != want {
+		t.Fatalf("simple-material second = %q, want %q", got, want)
+	}
+	if got, want := formatWeightText(second, TextTemplateSimpleMaterialParty), "**晋A12345** 回磅完成，物料 高粱，供货方 供货方甲，**回磅重量（皮重） 12.5 吨**，**净重 17 吨**。"; got != want {
+		t.Fatalf("simple-material-party second = %q, want %q", got, want)
+	}
+	// Old events without MaterialName fall back to the base name before " / ",
+	// and missing optional fields are skipped instead of leaving empty clauses.
+	fallback := &WeighCard{
+		StageCode: "first", Stage: "首磅", Plate: "晋A67890",
+		Material: "高粱 / 散装", WeightLabel: "毛重", Reading: "30",
+	}
+	if got, want := formatWeightText(fallback, TextTemplateSimpleMaterialParty), "**晋A67890** 首磅完成，物料 高粱，**毛重 30 吨**。"; got != want {
+		t.Fatalf("fallback simple-material-party first = %q, want %q", got, want)
+	}
+}
+
 func TestToAgentWeightCardCopiesDeductionFields(t *testing.T) {
 	converted := toAgentWeightCard(&WeighCard{
 		StageCode: "second", Stage: "回磅", WeightLabel: "净重", Reading: "17",

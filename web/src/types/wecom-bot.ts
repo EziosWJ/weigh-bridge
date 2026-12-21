@@ -1,6 +1,17 @@
 export type WecomSecretAction = "keep" | "set" | "clear";
 export type WecomWeightNotifyFormat = "image" | "text";
-export type WecomTextTemplate = "detailed" | "simple";
+export const wecomTextTemplateOptions = [
+  { value: "simple", label: "简洁版" },
+  { value: "simple-material", label: "简洁版 + 物料" },
+  { value: "simple-material-party", label: "简洁版 + 物料 + 往来方" },
+  { value: "detailed", label: "详细版" },
+] as const;
+
+export type WecomTextTemplate = (typeof wecomTextTemplateOptions)[number]["value"];
+
+export function isWecomTextTemplate(value: string): value is WecomTextTemplate {
+  return wecomTextTemplateOptions.some((option) => option.value === value);
+}
 export type WecomPreviewStage = "first" | "second";
 export type WecomPhotoMode = "all" | "selected" | "none";
 

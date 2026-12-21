@@ -1020,7 +1020,7 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 	}
 
 	// Save disabled config with a Secret: encrypted in DB, never returned or audited.
-	saveBody := fmt.Sprintf(`{"enabled":false,"botId":" bot-1 ","secretAction":"set","secret":%q,"chatId":" chat-1 ","displayName":" 汾池春 ","weightNotifyFormat":"text","textTemplate":"simple","photoMode":"selected","photoCameraIds":[2,1,1],"version":1}`, secretValue)
+	saveBody := fmt.Sprintf(`{"enabled":false,"botId":" bot-1 ","secretAction":"set","secret":%q,"chatId":" chat-1 ","displayName":" 汾池春 ","weightNotifyFormat":"text","textTemplate":"simple-material-party","photoMode":"selected","photoCameraIds":[2,1,1],"version":1}`, secretValue)
 	_, env = call("PUT", saveBody, token)
 	if env.Code != 200 {
 		t.Fatalf("save = %+v", env)
@@ -1032,7 +1032,7 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if view.Version != 2 || !view.SecretConfigured || view.SecretMasked == "" || view.BotID != "bot-1" || view.ChatID != "chat-1" ||
-		view.DisplayName != "汾池春" || view.WeightNotifyFormat != "text" || view.TextTemplate != "simple" || view.PhotoMode != "selected" ||
+		view.DisplayName != "汾池春" || view.WeightNotifyFormat != "text" || view.TextTemplate != "simple-material-party" || view.PhotoMode != "selected" ||
 		len(view.PhotoCameraIDs) != 2 || view.PhotoCameraIDs[0] != 1 || view.PhotoCameraIDs[1] != 2 {
 		t.Fatalf("saved view = %+v", view)
 	}
@@ -1040,7 +1040,7 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.WeightNotifyFormat != "text" || cfg.TextTemplate != "simple" || cfg.PhotoMode != "selected" || len(cfg.PhotoCameraIDs) != 2 {
+	if cfg.WeightNotifyFormat != "text" || cfg.TextTemplate != "simple-material-party" || cfg.PhotoMode != "selected" || len(cfg.PhotoCameraIDs) != 2 {
 		t.Fatalf("stored notify/photo config = %+v", cfg)
 	}
 	if cfg.SecretCiphertext == "" || cfg.SecretCiphertext == secretValue || strings.Contains(cfg.SecretCiphertext, secretValue) {

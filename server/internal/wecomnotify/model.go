@@ -25,8 +25,10 @@ const (
 	WeightFormatImage = "image"
 	WeightFormatText  = "text"
 
-	TextTemplateDetailed = "detailed"
-	TextTemplateSimple   = "simple"
+	TextTemplateDetailed            = "detailed"
+	TextTemplateSimple              = "simple"
+	TextTemplateSimpleMaterial      = "simple-material"
+	TextTemplateSimpleMaterialParty = "simple-material-party"
 )
 
 var (

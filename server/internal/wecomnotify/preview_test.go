@@ -13,7 +13,7 @@ import (
 func TestPreviewTextSamplesAndValidation(t *testing.T) {
 	service := NewService(nil, nil, nil, nil)
 	ctx := context.Background()
-	for _, template := range []string{TextTemplateDetailed, TextTemplateSimple} {
+	for _, template := range []string{TextTemplateDetailed, TextTemplateSimple, TextTemplateSimpleMaterial, TextTemplateSimpleMaterialParty} {
 		for _, stage := range []string{"first", "second"} {
 			result, err := service.Preview(ctx, PreviewInput{Stage: stage, Format: WeightFormatText, TextTemplate: template})
 			if err != nil {
@@ -42,6 +42,14 @@ func TestPreviewTextSamplesAndValidation(t *testing.T) {
 	simple, _ := service.Preview(ctx, PreviewInput{Stage: "second", Format: WeightFormatText, TextTemplate: TextTemplateSimple})
 	if want := "**晋A12345** 回磅完成，**回磅重量（皮重） 12.5 吨**，**净重 17 吨**。"; simple.Text != want {
 		t.Fatalf("simple preview = %q, want %q", simple.Text, want)
+	}
+	material, _ := service.Preview(ctx, PreviewInput{Stage: "second", Format: WeightFormatText, TextTemplate: TextTemplateSimpleMaterial})
+	if want := "**晋A12345** 回磅完成，物料 高粱，**回磅重量（皮重） 12.5 吨**，**净重 17 吨**。"; material.Text != want {
+		t.Fatalf("simple-material preview = %q, want %q", material.Text, want)
+	}
+	materialParty, _ := service.Preview(ctx, PreviewInput{Stage: "second", Format: WeightFormatText, TextTemplate: TextTemplateSimpleMaterialParty})
+	if want := "**晋A12345** 回磅完成，物料 高粱，供货方 供货方甲，**回磅重量（皮重） 12.5 吨**，**净重 17 吨**。"; materialParty.Text != want {
+		t.Fatalf("simple-material-party preview = %q, want %q", materialParty.Text, want)
 	}
 	if _, err := service.Preview(ctx, PreviewInput{Stage: "third", Format: WeightFormatText}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("invalid stage err = %v", err)

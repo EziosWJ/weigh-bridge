@@ -6,90 +6,139 @@ import "strings"
 // A single newline is treated as a soft break and collapses into a space.
 const markdownHardBreak = "  \n"
 
+// conciseTextSpec declares one one-sentence template and which optional blocks
+// it appends. The slice order is the simple-to-detailed order shown in the
+// configuration page.
+type conciseTextSpec struct {
+	ID              string
+	IncludeMaterial bool
+	IncludeParty    bool
+}
+
+var conciseTextSpecs = []conciseTextSpec{
+	{ID: TextTemplateSimple},
+	{ID: TextTemplateSimpleMaterial, IncludeMaterial: true},
+	{ID: TextTemplateSimpleMaterialParty, IncludeMaterial: true, IncludeParty: true},
+}
+
+// lookupTextTemplate resolves a configured template ID and reports whether it
+// is valid. Detailed is always valid.
+func lookupTextTemplate(value string) (string, bool) {
+	trimmed := strings.ToLower(strings.TrimSpace(value))
+	if trimmed == TextTemplateDetailed {
+		return TextTemplateDetailed, true
+	}
+	for _, spec := range conciseTextSpecs {
+		if trimmed == spec.ID {
+			return spec.ID, true
+		}
+	}
+	return "", false
+}
+
+func conciseTextSpecFor(template string) (conciseTextSpec, bool) {
+	for _, spec := range conciseTextSpecs {
+		if spec.ID == template {
+			return spec, true
+		}
+	}
+	return conciseTextSpec{}, false
+}
+
+func cleanWeightText(raw string) string {
+	return strings.Join(strings.Fields(raw), " ")
+}
+
+func hasWeightTextValue(v string) bool { return v != "" && v != "—" }
+
+func weightCardMaterial(card *WeighCard) string {
+	material := cleanWeightText(card.MaterialName)
+	if material == "" {
+		material = cleanWeightText(strings.SplitN(card.Material, " / ", 2)[0])
+	}
+	return material
+}
+
 // formatWeightText creates the configured text template for first/second weigh
-// notifications. Detailed keeps the complete useful fields; simple produces a
-// single bold sentence with key weights.
+// notifications. Detailed keeps the complete useful fields; concise templates
+// produce a single bold sentence with optional material and party blocks.
 func formatWeightText(card *WeighCard, template string) string {
 	if card == nil {
 		return ""
 	}
-	clean := func(raw string) string {
-		return strings.Join(strings.Fields(raw), " ")
+	if spec, ok := conciseTextSpecFor(normalizeTextTemplate(template)); ok {
+		return formatConciseWeightText(card, spec)
 	}
-	hasValue := func(v string) bool { return v != "" && v != "—" }
-	if normalizeTextTemplate(template) == TextTemplateSimple {
-		return formatSimpleWeightText(card, clean, hasValue)
-	}
-	stage := clean(card.Stage)
+	return formatDetailedWeightText(card)
+}
+
+func formatDetailedWeightText(card *WeighCard) string {
+	stage := cleanWeightText(card.Stage)
 	if stage == "" {
 		stage = "过磅"
 	}
 	headline := "【" + stage + "完成】"
-	if source := clean(card.SourceLabel); strings.Contains(source, "人工") {
+	if source := cleanWeightText(card.SourceLabel); strings.Contains(source, "人工") {
 		headline = "【" + stage + "完成·" + source + "】"
 	}
-	if plate := clean(card.Plate); hasValue(plate) {
+	if plate := cleanWeightText(card.Plate); hasWeightTextValue(plate) {
 		headline += plate
 	}
 	lines := []string{headline}
-	if value := clean(card.Business); hasValue(value) {
+	if value := cleanWeightText(card.Business); hasWeightTextValue(value) {
 		lines = append(lines, "业务方向："+value)
 	}
-	if label := clean(card.PartyLabel); hasValue(label) {
-		if value := clean(card.PartyName); hasValue(value) {
+	if label := cleanWeightText(card.PartyLabel); hasWeightTextValue(label) {
+		if value := cleanWeightText(card.PartyName); hasWeightTextValue(value) {
 			lines = append(lines, label+"："+value)
 		}
 	}
-	material := clean(card.MaterialName)
-	if material == "" {
-		material = clean(strings.SplitN(card.Material, " / ", 2)[0])
-	}
-	if hasValue(material) {
+	if material := weightCardMaterial(card); hasWeightTextValue(material) {
 		lines = append(lines, "物料："+material)
 	}
 	if card.StageCode == "second" {
 		// Return-weigh weights keep the top-down subtraction order without
 		// arithmetic symbols: gross, tare, optional deduction, final net.
-		gross := clean(card.Gross)
-		tare := clean(card.Tare)
-		if hasValue(gross) {
+		gross := cleanWeightText(card.Gross)
+		tare := cleanWeightText(card.Tare)
+		if hasWeightTextValue(gross) {
 			lines = append(lines, "毛重："+gross+" 吨")
 		}
-		if hasValue(tare) {
+		if hasWeightTextValue(tare) {
 			lines = append(lines, "皮重："+tare+" 吨")
 		}
-		if adjustment := clean(card.Adjustment); hasValue(adjustment) {
-			adjLabel := clean(card.AdjustmentLabel)
-			if !hasValue(adjLabel) {
+		if adjustment := cleanWeightText(card.Adjustment); hasWeightTextValue(adjustment) {
+			adjLabel := cleanWeightText(card.AdjustmentLabel)
+			if !hasWeightTextValue(adjLabel) {
 				adjLabel = "扣减"
 			}
 			lines = append(lines, adjLabel+"："+adjustment+" 吨")
 		}
-		netLabel := clean(card.WeightLabel)
-		if !hasValue(netLabel) {
+		netLabel := cleanWeightText(card.WeightLabel)
+		if !hasWeightTextValue(netLabel) {
 			netLabel = "净重"
 		}
-		net := clean(card.Net)
-		if !hasValue(net) {
-			net = clean(card.Reading)
+		net := cleanWeightText(card.Net)
+		if !hasWeightTextValue(net) {
+			net = cleanWeightText(card.Reading)
 		}
-		if hasValue(net) {
+		if hasWeightTextValue(net) {
 			lines = append(lines, netLabel+"："+net+" 吨")
 		}
 		return strings.Join(lines, markdownHardBreak)
 	}
-	label := clean(card.WeightLabel)
-	if !hasValue(label) {
+	label := cleanWeightText(card.WeightLabel)
+	if !hasWeightTextValue(label) {
 		label = "本次读数"
 	}
-	if value := clean(card.Reading); hasValue(value) {
+	if value := cleanWeightText(card.Reading); hasWeightTextValue(value) {
 		lines = append(lines, label+"："+value+" 吨")
 	}
 	return strings.Join(lines, markdownHardBreak)
 }
 
-func formatSimpleWeightText(card *WeighCard, clean func(string) string, hasValue func(string) bool) string {
-	stage := clean(card.Stage)
+func formatConciseWeightText(card *WeighCard, spec conciseTextSpec) string {
+	stage := cleanWeightText(card.Stage)
 	if stage == "" {
 		if card.StageCode == "second" {
 			stage = "回磅"
@@ -100,66 +149,79 @@ func formatSimpleWeightText(card *WeighCard, clean func(string) string, hasValue
 	if !strings.HasSuffix(stage, "完成") {
 		stage += "完成"
 	}
-	plate := clean(card.Plate)
-	if !hasValue(plate) {
+	plate := cleanWeightText(card.Plate)
+	if !hasWeightTextValue(plate) {
 		plate = "车辆"
 	}
+	clauses := []string{"**" + plate + "** " + stage}
+	if spec.IncludeMaterial {
+		if material := weightCardMaterial(card); hasWeightTextValue(material) {
+			clauses = append(clauses, "物料 "+material)
+		}
+	}
+	if spec.IncludeParty {
+		label := cleanWeightText(card.PartyLabel)
+		name := cleanWeightText(card.PartyName)
+		if hasWeightTextValue(label) && hasWeightTextValue(name) {
+			clauses = append(clauses, label+" "+name)
+		}
+	}
 	if card.StageCode == "second" {
-		netLabel := clean(card.WeightLabel)
-		if !hasValue(netLabel) {
+		netLabel := cleanWeightText(card.WeightLabel)
+		if !hasWeightTextValue(netLabel) {
 			netLabel = "净重"
 		}
-		net := clean(card.Net)
-		if !hasValue(net) {
-			net = clean(card.Reading)
+		net := cleanWeightText(card.Net)
+		if !hasWeightTextValue(net) {
+			net = cleanWeightText(card.Reading)
 		}
-		stageWeight := clean(card.StageWeight)
-		stageWeightLabel := clean(card.StageWeightLabel)
-		if !hasValue(stageWeight) {
+		stageWeight := cleanWeightText(card.StageWeight)
+		stageWeightLabel := cleanWeightText(card.StageWeightLabel)
+		if !hasWeightTextValue(stageWeight) {
 			// Older queued events may not carry the stage reading; derive it
 			// from direction and final weights as a safe fallback.
-			if strings.Contains(clean(card.Business), "出厂") {
-				stageWeight = clean(card.Gross)
-				if !hasValue(stageWeightLabel) {
+			if strings.Contains(cleanWeightText(card.Business), "出厂") {
+				stageWeight = cleanWeightText(card.Gross)
+				if !hasWeightTextValue(stageWeightLabel) {
 					stageWeightLabel = "毛重"
 				}
 			} else {
-				stageWeight = clean(card.Tare)
-				if !hasValue(stageWeightLabel) {
+				stageWeight = cleanWeightText(card.Tare)
+				if !hasWeightTextValue(stageWeightLabel) {
 					stageWeightLabel = "皮重"
 				}
 			}
-			if !hasValue(stageWeight) {
+			if !hasWeightTextValue(stageWeight) {
 				stageWeight = net
 				stageWeightLabel = ""
 			}
 		}
-		clauses := []string{"**" + plate + "** " + stage}
-		if hasValue(stageWeight) {
+		if hasWeightTextValue(stageWeight) {
 			label := "回磅重量"
-			if hasValue(stageWeightLabel) {
+			if hasWeightTextValue(stageWeightLabel) {
 				label += "（" + stageWeightLabel + "）"
 			}
 			clauses = append(clauses, "**"+label+" "+stageWeight+" 吨**")
 		}
-		if hasValue(net) {
+		if hasWeightTextValue(net) {
 			clauses = append(clauses, "**"+netLabel+" "+net+" 吨**")
 		}
 		return strings.Join(clauses, "，") + "。"
 	}
-	label := clean(card.WeightLabel)
-	if !hasValue(label) {
+	label := cleanWeightText(card.WeightLabel)
+	if !hasWeightTextValue(label) {
 		label = "重量"
 	}
-	reading := clean(card.Reading)
-	if !hasValue(reading) {
-		reading = clean(card.Gross)
+	reading := cleanWeightText(card.Reading)
+	if !hasWeightTextValue(reading) {
+		reading = cleanWeightText(card.Gross)
 	}
-	if !hasValue(reading) {
-		reading = clean(card.Tare)
+	if !hasWeightTextValue(reading) {
+		reading = cleanWeightText(card.Tare)
 	}
-	if !hasValue(reading) {
-		return "**" + plate + "** " + stage + "。"
+	if !hasWeightTextValue(reading) {
+		return strings.Join(clauses, "，") + "。"
 	}
-	return "**" + plate + "** " + stage + "，**" + label + " " + reading + " 吨**。"
+	clauses = append(clauses, "**"+label+" "+reading+" 吨**")
+	return strings.Join(clauses, "，") + "。"
 }

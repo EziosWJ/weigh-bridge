@@ -16,7 +16,9 @@ import { Switch } from "@/components/ui/switch";
 import { getErrorMessage } from "@/lib/api-error";
 import { formatDateTime } from "@/lib/datetime";
 import {
+  isWecomTextTemplate,
   wecomStateLabels,
+  wecomTextTemplateOptions,
   type WecomBotConfig,
   type WecomBotInput,
   type WecomConnectionState,
@@ -45,7 +47,7 @@ function chatTypeLabel(chatType: string) {
 function normalizeConfig(next: WecomBotConfig): WecomBotConfig {
   return {
     ...next,
-    textTemplate: next.textTemplate === "simple" ? "simple" : "detailed",
+    textTemplate: isWecomTextTemplate(next.textTemplate) ? next.textTemplate : "detailed",
     photoCameraIds: Array.isArray(next.photoCameraIds) ? next.photoCameraIds : [],
     photoCameras: Array.isArray(next.photoCameras) ? next.photoCameras : [],
     chatHints: Array.isArray(next.chatHints) ? next.chatHints : [],
@@ -281,6 +283,7 @@ export function WeComBotPage() {
   const busy = saving || reconnecting || testingChatId !== "";
   const trimmedChatId = chatId.trim();
   const photoCameras = config?.photoCameras ?? [];
+  const textTemplateLabel = wecomTextTemplateOptions.find((option) => option.value === textTemplate)?.label ?? "详细版";
 
   return <div className="space-y-5">
     <PageHeader
@@ -364,15 +367,14 @@ export function WeComBotPage() {
                     <option value="text">文字摘要</option>
                   </Select>
                 </Field>
-                {weightNotifyFormat === "text" && <Field label="文字模板" htmlFor="wecom-text-template" hint="详细版展示完整字段；简洁版为一句话摘要并用加粗突出关键重量。">
+                {weightNotifyFormat === "text" && <Field label="文字模板" htmlFor="wecom-text-template" hint="简洁版为一句话摘要并用加粗突出关键重量，可按档位附带物料、供货方/收货方；详细版展示完整字段。">
                   <Select
                     id="wecom-text-template"
                     value={textTemplate}
                     disabled={!canManage || busy}
-                    onChange={(event) => { setTextTemplate(event.target.value === "simple" ? "simple" : "detailed"); setActionError(""); }}
+                    onChange={(event) => { setTextTemplate(isWecomTextTemplate(event.target.value) ? event.target.value : "detailed"); setActionError(""); }}
                   >
-                    <option value="detailed">详细版</option>
-                    <option value="simple">简洁版（一句话）</option>
+                    {wecomTextTemplateOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </Select>
                 </Field>}
               </div>
@@ -406,7 +408,7 @@ export function WeComBotPage() {
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#1f8f6a] text-white"><Bot className="h-5 w-5" aria-hidden /></span>
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-text-primary">{displayName.trim() || "企业微信机器人"}</p>
-                    <p className="text-xs text-text-tertiary">企业微信群聊 · {weightNotifyFormat === "image" ? "图片重量卡" : textTemplate === "simple" ? "文字摘要（简洁版）" : "文字摘要（详细版）"}</p>
+                    <p className="text-xs text-text-tertiary">企业微信群聊 · {weightNotifyFormat === "image" ? "图片重量卡" : `文字摘要（${textTemplateLabel}）`}</p>
                   </div>
                   <StatusTag tone={previewStage === "second" ? "info" : "neutral"}>{previewStage === "first" ? "首磅通知" : "回磅通知"}</StatusTag>
                 </div>
