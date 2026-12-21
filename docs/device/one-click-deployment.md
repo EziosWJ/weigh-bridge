@@ -6,25 +6,34 @@ Web 内嵌在 `weighbridge-server` 中，没有独立前端进程。更新 Web �
 
 ## 首次配置
 
-在仓库根目录运行：
+忘记流程时先运行 `task deploy:help` 查看常用命令和说明。
+
+在仓库根目录新增一个厂端配置（**推荐显式写 `SITE`**）：
 
 ```sh
-task deploy:init
+task deploy:init SITE=fcc-04
 ```
 
-按提示填写厂端名称、SSH 主机/IP、端口、用户名、密码或私钥、部署目录。默认端口 `22`，默认目录 `/opt/fcc`。配置只保存在本机：
+按提示填写 SSH 主机/IP、端口、用户名、密码或私钥、部署目录。默认端口 `22`，默认目录 `/opt/fcc`。配置只保存在本机：
 
 ```text
 .deploy/<厂端>.env      权限 0600
 .deploy/                 权限 0700，已被 .gitignore 忽略
 ```
 
+`task deploy:init` **只保存配置，不构建、不上传、不发布**。关于新增与修改：
+
+- 不传 `SITE` 时，`task deploy:init` 默认按“新增厂端”流程先询问新厂端名称；
+- 如果输入的名称在 `.deploy/` 下已存在，会明确提示“继续将修改现有配置”并要求确认，取消后可重新输入新名称；
+- 只有显式运行 `task deploy:init SITE=<已有厂端>` 才直接进入修改流程并保留原字段作为默认值；
+- 非交互（脚本/环境变量）模式必须显式指定 `SITE=<厂端>`。
+
 仓库只保留 [site.env.example](../../deploy/site.env.example)，不含真实凭据。密码以明文保存在本机配置文件，通过 `SSH_ASKPASS` 传给 `ssh`，不会出现在命令行、上传包或部署日志；仍建议现场改用 SSH 密钥。
 
 非交互初始化示例：
 
 ```sh
-SITE=fcc-02 \
+SITE=fcc-04 \
 DEPLOY_HOST=10.126.126.2 \
 DEPLOY_USER=fcc \
 DEPLOY_PASSWORD='现场密码' \
@@ -32,11 +41,12 @@ DEPLOY_DIR=/opt/fcc \
 task deploy:init
 ```
 
-多个厂端配置并存时，日常命令必须带 `SITE=<厂端>`，避免部署到错误厂端。参数名 `SITE` 也兼容小写 `site=<厂端>`；厂端名称即 `.deploy/<厂端>.env` 的文件名，建议使用小写（如 `fcc-03`）。
+多个厂端配置并存时，日常命令必须带 `SITE=<厂端>`，避免部署到错误厂端。参数名 `SITE` 也兼容小写 `site=<厂端>`；厂端名称即 `.deploy/<厂端>.env` 的文件名，建议使用小写（如 `fcc-03`、`fcc-04`）。
 
 ## 日常命令
 
 ```sh
+task deploy:help
 task deploy:list
 task deploy:config SITE=<厂端>
 task deploy:check SITE=<厂端>

@@ -1,5 +1,26 @@
 # 当前实现、验证与剩余工作
 
+## 2026-12-21 厂端本地企业微信过磅通知
+
+- 方案调整：过磅通知改由厂端本地服务直接连接企业微信智能机器人长连接并推送，云端不新增或保留转发企微代码；此前云端 WIP 已删除回退。厂端旧 WIP 的“渲染 PNG 后上传云端 `POST /api/v1/weighbridge/sync/media`”与旧 `wb_wecom_media_outbox` 已废弃删除。
+- 事件与媒资：业务事务写入 `wb_wecom_notify_event` 与 `wb_wecom_notify_media`（schema `00051`），`group_key=task:<taskID>` 严格串行投递。首磅推送 `weight_card + 首磅抓拍照片`，回磅推送 `weight_card + 回磅抓拍照片 + ticket`，人工补单/重开推送 `ticket`，作废/终止推送 `notice`；不另发待回磅定时提醒，回磅不重复首磅照片，`Reweigh` 与 `CorrectTask` 不产生事件。重量卡使用结构化聊天卡片 `weighing-weight-card`（顶部整幅阶段色横幅区分首磅/回磅并显示业务类型，依次突出车牌、物料、供/收方与单号，并以居中的大字号面板突出“本次读数”，底部为毛/皮/净与居中采集时间（不显示操作员）；旧 `weighing-chat-card` 仅保留兼容），通知使用动态高度 `weighing-notice`；仅最终磅单沿用 compact v3 打印版式并按聊天场景裁切加 56px 四边白边、整体居中、右边框完整；摄像头照片按前/后视角排序独立发送并归一化为 PNG/JPEG（单图 ≤2 MiB）。
+- 本地投递：新增 `internal/wecom` 长连接协议客户端与 `internal/wecomnotify` 通知子系统（配置、AES-256-GCM Secret 加解密、队列、渲染、连接 supervisor、worker）。通知运行不依赖 `master_sync.enabled`，Server 启动即无条件运行 supervisor/worker；`media_id` 记录对应 `bot_id`，bot 变更后重新上传且已发送媒体不重发，失败按指数退避重试，限流 25 条/分钟、900 条/小时。同一 BotID 仅允许一条长连接（新连接替换旧连接），部署采用“一厂一个智能机器人、各厂机器人同群”的方式。
+- 配置页：厂端“本地管理 → 企业微信机器人”（`/system/wecom-bot`）支持启用开关、BotID、Secret（只显示已配置/脱敏状态，支持 keep/set/clear，不明文回显）、目标群 chatid（可从最近会话填入）、厂名/机器人标识、连接状态与最近错误、保存后立即重连、重新连接、测试发送及队列统计；权限为 `weighing:wecom:view`/`weighing:wecom:manage`，保存/重连/测试写审计且不包含 Secret。机器人只被动记录最近会话 `chatid`，不回复消息、不提供 @ 查询。
+- 会话识别与测试验证（schema `00053`/`00055`）：企业微信长连接只返回 `chatid`，不返回群名称，也不能通过机器人凭证查询任意内部群的真实群名。因此不再保存容易误导的本地群名称（`00055` 删除 `wb_wecom_chat_hint.name`）；最近会话展示真实 chatid、会话类型和最近 @机器人 成员/时间，可点击“填入”；目标群与最近会话支持发送带 6 位验证码的测试消息（`POST /api/weighing/wecom-bot/test` 可选 `chatId`），管理员在企业微信中确认哪个群收到验证码即可核对目标群，测试发送写审计。
+- 抓拍照片推送策略（schema `00054`）：企业微信机器人页面新增照片发送方式，支持发送全部抓拍照片、仅发送所选摄像头（多选）或不发送照片，配置保存在 `wb_wecom_bot_config.photo_mode/photo_camera_ids`。非强制抓拍时仍按实际成功抓拍结果过滤；最终磅单图片始终发送。文字摘要同步补齐供货方/收货方，物料只显示基础物料名称（不带湿糟/散装等规格）。
+- 回磅重量展示：文字通知按“毛重 → 皮重 → 扣减（有扣减时显示）→ 净重”顺序展示，不带减号/等号等运算符号；重量卡回磅区域保持原先的横向毛重/皮重/净重条，有扣减时增加一列“扣减/调增”并在有多项扣减时于下方显示明细行，不使用减法格式。扣减数据来自 Ticket.NetAdjustment/NetAdjustmentItems（与打印单一致），写入 `WeighCard.adjustmentLabel/adjustment/adjustmentDetail` 事件快照。
+- 文字模板与效果预览（schema `00056`）：`wb_wecom_bot_config.text_template` 支持 `detailed`（详细版）和 `simple`（简洁版一句话，Markdown 加粗关键重量；回磅体现回磅实际重量和最终净重）。配置页“重量通知方式”下方可选择文字模板，并新增“企业微信群消息预览”卡片：文字按当前模板实时渲染，图片使用服务端渲染的真实重量卡 PNG（含扣减示例），支持首磅/回磅切换；预览接口 `GET /api/weighing/wecom-bot/preview` 只读、不实际发送。`WeighCard` 追加 `stageWeightLabel/stageWeight` 保存本次上磅实际读数标签与重量，用于简洁回磅摘要并兼容旧事件回退。
+- 通知格式配置（schema `00052`）：企业微信机器人页面新增“重量通知方式”，可选图片重量卡或文字摘要，保存在 `wb_wecom_bot_config.weight_notify_format`（默认 `image`）。文字摘要仅包含阶段、车牌、业务、物料、本次读数及回磅净重，不发送全部字段；首磅/回磅的摄像头照片仍独立发送，最终磅单打印图始终发送。修改格式或厂名不重连长连接，仅连接相关配置变化时重连。
+- 本地加密密钥：`wecom.secret_key`（base64 编码 32 字节，可用 `APP_WECOM__SECRET_KEY` 覆盖）只放在厂端本地配置，不落数据库；开发 `task init` 与生产一键安装生成随机密钥，已有配置保留缺失时补齐；密钥缺失时配置页可读但拒绝保存/解密 Secret 并提示原因。
+- 验证：`go test ./...`、`go vet ./...`、`go test -tags=integration ./integration -run Wecom -count=1` 通过（覆盖事件/媒资写入、回磅不重复首磅照片、人工回单/补单/终止/手机称重、队列同组串行、配置加密与审计、权限与密钥缺失）；迁移回退保护相关集成用例通过；Python `render_test` 30 项通过（含首磅入厂/出厂、回磅、扣减/调增、新旧重量卡、通知卡、磅单四周留白与 `--png` 模式）；`npm run lint`、`npm run build`、`node --test scripts/dev-setup.test.mjs` 通过；`task local:package` 打包后 `node scripts/check-local-install.mjs` 安装冒烟通过（生成随机 `wecom.secret_key`、升级保留配置）。完整集成测试中依赖 Chromium 的通知容量用例未运行；配置页预览与摄像头选择已用浏览器自动化验证；本地已连接真实企业微信机器人并完成测试发送与群通知核对，未部署现网。
+- 剩余：使用真实 BotID/Secret 验证长连接、替换下线与群消息实发观感（重量卡、磅单留白、摄像头照片顺序）；上线前按发布流程备份并执行 schema `00051`、seed `00036`，确认各厂 `wecom.secret_key` 已配置且所有厂机器人已拉入同一目标群。
+
+## 2026-12-21 多厂端部署配置安全与帮助
+
+- `task deploy:init` 改为默认按“新增厂端”流程：不传 `SITE` 且交互运行时先询问新厂端名称；输入已有名称会提示并要求确认后才修改；只有显式 `task deploy:init SITE=<已有厂端>` 才直接进入修改流程；非交互模式必须显式指定 `SITE`，不会在只有一个已有配置时静默复用旧厂端。
+- 新增 `task deploy:help`，输出 `init`/发布/预检/状态/备份/回滚流程、组件选择和 `SITE=<厂端>` 用法；同步更新 `docs/device/one-click-deployment.md`、`README.md`、`docs/device/local-deployment.md`、部署技能与 `deploy/site.env.example`。
+- 验证：`task deploy:test` 部署脚本单元测试 21 项通过（新增无 `SITE` 不静默复用旧配置、显式新增/修改区分、交互确认修改/取消后重输、帮助输出断言）；实际交互 `task deploy:init` 未对现场配置执行。
+
 ## 2026-12-15 厂端一键部署配置与命令
 
 - 新增多厂端一键部署：`task deploy:init` 交互保存 `.deploy/<厂端>.env`（`0600`，`/.deploy/` 已忽略）；`task deploy SITE=<厂端> COMPONENT=server|agent|all` 完成预检、增量构建、只上传变化文件、数据库备份、待执行迁移、切换 `current`、启动/重启和健康检查；不重复运行测试。

@@ -1,8 +1,10 @@
 """Unit tests for the local/remote deployment scripts (stdlib only)."""
 
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -79,6 +81,81 @@ class ClientConfigTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 client.init_site("empty")
+
+    def make_existing_site(self, site="fcc-03"):
+        data = {key: client.DEFAULTS.get(key, "") for key in client.FIELDS}
+        data.update({"HOST": "10.0.0.3", "USER": "fcc", "DIR": "/opt/fcc", "PASSWORD": "old-pass"})
+        client.write_site(site, data)
+
+    def test_init_without_site_does_not_reuse_single_existing_config_noninteractive(self):
+        self.make_existing_site()
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
+            "sys.stdin.isatty", return_value=False
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                client.main("init")
+        self.assertIn("SITE=<厂端>", str(ctx.exception))
+        self.assertIn("fcc-03", str(ctx.exception))
+
+    def test_init_explicit_site_distinguishes_new_and_existing(self):
+        self.make_existing_site()
+        with mock.patch.dict(os.environ, {"SITE": "fcc-03"}, clear=True), mock.patch(
+            "sys.stdin.isatty", return_value=False
+        ), mock.patch("builtins.input", side_effect=AssertionError("must not prompt")):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(client.resolve_init_site(), "fcc-03")
+        self.assertIn("将修改已有厂端配置", out.getvalue())
+        with mock.patch.dict(os.environ, {"SITE": "fcc-04"}, clear=True), mock.patch(
+            "sys.stdin.isatty", return_value=False
+        ), mock.patch("builtins.input", side_effect=AssertionError("must not prompt")):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(client.resolve_init_site(), "fcc-04")
+        self.assertIn("将新增厂端配置", out.getvalue())
+
+    def test_init_without_site_interactive_prompts_and_confirms_existing(self):
+        self.make_existing_site()
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
+            "sys.stdin.isatty", return_value=True
+        ), mock.patch("builtins.input", side_effect=["fcc-03", "n", "fcc-04"]) as prompt:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(client.resolve_init_site(), "fcc-04")
+        self.assertEqual(prompt.call_count, 3)
+        self.assertIn("fcc-03", out.getvalue())
+        self.assertIn("已存在", out.getvalue())
+        self.assertIn("已取消修改", out.getvalue())
+        self.assertIn("将新增厂端配置", out.getvalue())
+
+    def test_init_without_site_interactive_confirmed_existing_is_modified(self):
+        self.make_existing_site()
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
+            "sys.stdin.isatty", return_value=True
+        ), mock.patch("builtins.input", side_effect=["fcc-03", "y"]) as prompt:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(client.resolve_init_site(), "fcc-03")
+        self.assertEqual(prompt.call_count, 2)
+        self.assertIn("继续将修改现有配置", out.getvalue())
+
+    def test_deploy_help_lists_workflow_commands(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            client.main("help")
+        text = out.getvalue()
+        for expected in (
+            "task deploy:init",
+            "task deploy:help",
+            "task deploy:check SITE=<厂端>",
+            "task deploy SITE=<厂端> COMPONENT=server",
+            "task deploy SITE=<厂端> COMPONENT=agent",
+            "task deploy SITE=<厂端> COMPONENT=all",
+            "task deploy:backup SITE=<厂端>",
+            "task deploy:rollback SITE=<厂端>",
+            "多厂端",
+        ):
+            self.assertIn(expected, text)
 
     def test_ssh_password_not_in_argv_or_askpass_file(self):
         with tempfile.TemporaryDirectory() as socket_dir:

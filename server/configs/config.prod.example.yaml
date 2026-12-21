@@ -27,3 +27,7 @@ log:
 # 生产环境建议放在运行用户可写的目录，例如 /run/weighbridge。
 serial_agent:
   socket_path: /run/weighbridge/serial-agent.sock
+
+# 企业微信机器人 Secret 的本地加密密钥（base64 编码的 32 字节），不得与数据库放在一起。
+wecom:
+  secret_key: replace-with-base64-32-byte-local-key

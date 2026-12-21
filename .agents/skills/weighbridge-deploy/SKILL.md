@@ -9,14 +9,15 @@ description: 用仓库 Taskfile 一键更新已安装的 weigh-bridge 厂端 Ser
 
 ## 首次配置
 
-1. 先运行 `task deploy:list` 和 `task deploy:config`，只读取本机配置。已有有效配置且用户指定了目标时，直接执行请求，不重复询问。
+1. 需要向用户解释流程时运行 `task deploy:help`；先运行 `task deploy:list` 和 `task deploy:config`，只读取本机配置。已有有效配置且用户指定了目标时，直接执行请求，不重复询问。
 2. 缺少配置时，向用户询问：厂端名称（用于 `.deploy/<名称>.env`）、SSH 主机/IP、SSH 端口、用户名、密码或私钥绝对路径、部署目录。默认端口 22，默认目录 `/opt/fcc`；其余字段保持默认。
-3. 通过交互终端运行 `task deploy:init`，根据提示输入。不要把密码写进命令参数、聊天记录或文档。非交互环境可把回答作为 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`、`DEPLOY_PASSWORD`、`DEPLOY_KEY`、`DEPLOY_DIR` 等环境变量传给 `task deploy:init`，同时用 `SITE=<厂端>` 指定配置名。
+3. 通过交互终端运行 `task deploy:init SITE=<厂端>`，根据提示输入；`deploy:init` 只保存配置，不发布。不传 `SITE` 时默认按新增厂端先询问新名称，输入已有名称会要求确认；只有显式 `SITE=<已有厂端>` 才直接进入修改流程。不要把密码写进命令参数、聊天记录或文档。非交互环境可把回答作为 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`、`DEPLOY_PASSWORD`、`DEPLOY_KEY`、`DEPLOY_DIR` 等环境变量传给 `task deploy:init`，同时必须用 `SITE=<厂端>` 指定配置名。
 4. 配置保存到本机 `.deploy/<厂端>.env`，权限 `0600`，已被 Git 忽略。只要求初始化时，报告保存路径后结束；用户已要求发布时，初始化后直接继续，不另跑测试。
 5. 多个厂端配置时必须使用 `SITE=<厂端>`，不要猜测目标。
 
 ## 按用户意图执行
 
+- 忘记流程或需要说明时：`task deploy:help`。
 - 更新业务服务、内嵌 Web 或 Server：`task deploy SITE=<厂端> COMPONENT=server`。Web 没有独立进程，更新 Web 实际是重建 `weighbridge-server` 并重启 `weighbridge-business.service`。
 - 只更新打印 Agent：`task deploy SITE=<厂端> COMPONENT=agent`。
 - 同机 Server + Agent 一起更新：`task deploy SITE=<厂端> COMPONENT=all`，或省略 `COMPONENT` 使用配置默认值。

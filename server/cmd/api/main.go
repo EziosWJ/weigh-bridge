@@ -35,6 +35,7 @@ import (
 	"github.com/EziosWJ/weighbridge/server/internal/serialscanner"
 	"github.com/EziosWJ/weighbridge/server/internal/sysconfig"
 	"github.com/EziosWJ/weighbridge/server/internal/usermgmt"
+	"github.com/EziosWJ/weighbridge/server/internal/wecomnotify"
 	"github.com/EziosWJ/weighbridge/server/internal/weighing"
 	"github.com/gin-gonic/gin"
 )
@@ -208,6 +209,19 @@ func main() {
 
 	cameraService := camera.NewServiceWithDefaults(camera.NewRepository(database.GORM), cfg.Weighing.ImageDir)
 	weighService.SetCamera(cameraService)
+	var wecomKey []byte
+	if cfg.WeCom.SecretKey != "" {
+		key, keyErr := cfg.WeCom.SecretKeyBytes()
+		if keyErr != nil {
+			slog.Error("load wecom.secret_key", "error", keyErr)
+			os.Exit(1)
+		}
+		wecomKey = key
+	} else {
+		slog.Warn("wecom.secret_key is not configured; WeCom bot Secret cannot be saved or decrypted")
+	}
+	wecomRepo := wecomnotify.NewRepository(database.GORM)
+	wecomService := wecomnotify.NewService(wecomRepo, wecomKey, cameraService, agents)
 	var remoteMaintenance *agentmaintenance.Remote
 	if cfg.Maintenance.IsEnabled() {
 		remoteMaintenance = agentmaintenance.NewRemote(agents, func(ctx context.Context) (agentprinter.Config, error) {
@@ -249,9 +263,15 @@ func main() {
 		Weighing:          weighService,
 		Camera:            cameraService,
 		SerialScanner:     serialScanner,
+		WeComNotify:       wecomService,
 	})
 	if err != nil {
 		slog.Error("build application", "error", err)
+		os.Exit(1)
+	}
+	wecomWorker, err := wecomnotify.NewWorker(wecomRepo, wecomService, wecomnotify.NewLocalImages(cameraService, agents), wecomnotify.WorkerConfig{Logger: application.Logger})
+	if err != nil {
+		slog.Error("build wecom notification worker", "error", err)
 		os.Exit(1)
 	}
 	var serialSocket *serialscanner.UnixServer
@@ -273,6 +293,8 @@ func main() {
 	}
 	monitoringContext, stopMonitoring := context.WithCancel(context.Background())
 	cameraService.Start(monitoringContext)
+	wecomService.Start(monitoringContext)
+	go wecomWorker.Run(monitoringContext)
 	if cfg.MasterSync.Enabled {
 		go weighService.RunTemporaryPartySyncWorker(monitoringContext)
 		go weighService.RunTaskSyncWorker(monitoringContext)

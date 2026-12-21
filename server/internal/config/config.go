@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -37,6 +38,7 @@ type Config struct {
 	SerialAgent SerialAgentConfig `koanf:"serial_agent"`
 	Weighing    WeighingConfig    `koanf:"weighing"`
 	MasterSync  MasterSyncConfig  `koanf:"master_sync"`
+	WeCom       WeComConfig       `koanf:"wecom"`
 }
 
 // MaintenanceConfig configures the local Agent maintenance bridge.
@@ -68,6 +70,27 @@ type MasterSyncConfig struct {
 type WeighingConfig struct {
 	ImageDir   string        `koanf:"image_dir"`
 	SessionTTL time.Duration `koanf:"session_ttl"`
+}
+
+// WeComConfig holds the local encryption key used to protect the WeCom bot
+// Secret at rest. The key is 32 random bytes encoded as standard base64 and is
+// intentionally kept outside the database. An empty key leaves the WeCom bot
+// unconfigured until the operator supplies one.
+type WeComConfig struct {
+	SecretKey string `koanf:"secret_key"`
+}
+
+// SecretKeyBytes decodes and validates the local WeCom encryption key.
+func (c WeComConfig) SecretKeyBytes() ([]byte, error) {
+	value := strings.TrimSpace(c.SecretKey)
+	if value == "" {
+		return nil, errors.New("wecom.secret_key is not configured")
+	}
+	key, err := base64.StdEncoding.DecodeString(value)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("wecom.secret_key must be base64-encoded 32 bytes")
+	}
+	return key, nil
 }
 
 type MonitoringConfig struct {
@@ -166,6 +189,11 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.SerialAgent.SocketPath) != "" && !filepath.IsAbs(c.SerialAgent.SocketPath) {
 		errs = append(errs, errors.New("serial_agent.socket_path must be absolute"))
+	}
+	if strings.TrimSpace(c.WeCom.SecretKey) != "" {
+		if _, err := c.WeCom.SecretKeyBytes(); err != nil {
+			errs = append(errs, err)
+		}
 	}
 
 	if !oneOf(c.Environment, EnvironmentDev, EnvironmentTest, EnvironmentProd) {

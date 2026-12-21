@@ -103,7 +103,10 @@ func (r *Repository) manualSupplement(ctx context.Context, in ManualSupplementIn
 		if err = insertTicket(ctx, tx, &ticket, r.dataDir); err != nil {
 			return out, err
 		}
-		if err = enqueueTicketChange(tx, ticket, nil, "issue", name); err != nil {
+		if err := enqueueTicketChange(tx, ticket, nil, "issue", name); err != nil {
+			return out, err
+		}
+		if err := enqueueWecomTicketIssue(tx, task, ticket); err != nil {
 			return out, err
 		}
 		out.result = CommandResult{TaskID: task.ID, TicketID: ticket.ID, TaskVersion: task.Version, Status: task.Status}

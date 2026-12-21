@@ -109,6 +109,17 @@ check_dependencies() {
     else
       echo '警告：Server 主机 PATH 中未找到 ffmpeg；RTSP 摄像头抓拍将不可用，HTTP 抓拍不受影响。' >&2
     fi
+    if ! command -v python3 >/dev/null; then
+      echo 'Server 通知图片渲染依赖缺失：Python 3。请安装 python3 后重试。' >&2
+      exit 1
+    fi
+    if ! python3 -c 'import PIL' >/dev/null 2>&1; then
+      echo 'Server 通知图片渲染依赖缺失：Python Pillow。请安装 Pillow 后重试。' >&2
+      exit 1
+    fi
+    if [[ ! -r /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc && ! -r $HOME/.fonts/NotoSansCJK-Regular.ttc && ! -r $HOME/.fonts/NotoSansSC-Regular.ttf && ! -r $HOME/.local/share/fonts/NotoSansSC-Regular.ttf ]]; then
+      echo '提示：未找到常用 Noto CJK 中文字体；通知图片渲染需要可用字体，可用 WEIGHBRIDGE_PRINT_FONT 指定。' >&2
+    fi
   fi
   if [[ $component == agent || $component == all ]]; then
     local missing=()
@@ -149,7 +160,7 @@ check_dependencies() {
 check_dependencies
 
 python3 - "$package_dir" "$install_root" "$component" "$server_url" "$print_queue" "$serial_port" "$serial_baud" "$update_units" "$update_env" "$server_url_explicit" "$print_queue_explicit" "$serial_port_explicit" "$serial_baud_explicit" <<'PY'
-import datetime, hashlib, json, os, pathlib, re, secrets, shutil, subprocess, sys
+import base64, datetime, hashlib, json, os, pathlib, re, secrets, shutil, subprocess, sys
 from urllib.parse import urlsplit, urlunsplit, unquote
 
 source, root, component, server_url, print_queue, serial_port, serial_baud, update_units, update_env, server_url_explicit, print_queue_explicit, serial_port_explicit, serial_baud_explicit = sys.argv[1:]
@@ -222,6 +233,7 @@ if has_server and not config_path.exists():
       'http': {'address':'0.0.0.0:18900'},
       'database': {'driver':'postgres','url':database_plain,'username':database_username,'password':database_password},
       'jwt': {'secret':secrets.token_urlsafe(48)},
+      'wecom': {'secret_key':base64.b64encode(os.urandom(32)).decode('ascii')},
       'weighing': {'image_dir':str(root/'data/agent-images')},
       'file': {'storage_root':str(root/'data/uploads')},
       'maintenance': {'enabled':True},

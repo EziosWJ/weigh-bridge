@@ -93,6 +93,57 @@ func compactPrintSheet(ticket TicketView, title string) *PrintSheet {
 	}
 }
 
+func netAdjustmentItemName(item NetAdjustmentItem) string {
+	name := strings.TrimSpace(item.CategoryName)
+	if name == "" {
+		switch item.Category {
+		case "WATER":
+			name = "水分"
+		case "IMPURITY":
+			name = "杂质"
+		case "OTHER":
+			name = "其他"
+		default:
+			name = "扣减"
+		}
+	}
+	if item.Category == "OTHER" && strings.TrimSpace(item.Remark) != "" {
+		name = "其他（" + strings.TrimSpace(item.Remark) + "）"
+	}
+	return name
+}
+
+// netAdjustmentDisplay returns the notification-friendly deduction/uplift
+// label, absolute amount and optional category breakdown for a ticket.
+func netAdjustmentDisplay(ticket TicketView) (label, amount, detail string) {
+	if ticket.NetAdjustment == 0 {
+		return "", "", ""
+	}
+	label = "扣减"
+	abs := Tonnes(ticket.NetAdjustment)
+	if abs < 0 {
+		label = "调增"
+		abs = -abs
+	}
+	parts := make([]string, 0, len(ticket.NetAdjustmentItems))
+	for _, item := range ticket.NetAdjustmentItems {
+		itemAmount := Tonnes(item.AmountMilli)
+		if itemAmount < 0 {
+			itemAmount = -itemAmount
+		}
+		if itemAmount == 0 {
+			continue
+		}
+		parts = append(parts, netAdjustmentItemName(item)+" "+itemAmount.String()+" 吨")
+	}
+	if len(parts) == 0 {
+		if name := strings.TrimSpace(ticket.NetAdjustmentCategoryName); name != "" {
+			parts = append(parts, name)
+		}
+	}
+	return label, abs.String(), strings.Join(parts, "、")
+}
+
 // deductionPrint returns the net-weight label and the full-width note used by
 // weighing-compact-v3. The note is a plain sentence rather than an equation so
 // the printed ticket cannot be mistaken for a before/after calculation.
@@ -116,23 +167,7 @@ func deductionPrint(ticket TicketView) (label, note string) {
 		if itemAmount == 0 {
 			continue
 		}
-		name := strings.TrimSpace(item.CategoryName)
-		if name == "" {
-			switch item.Category {
-			case "WATER":
-				name = "水分"
-			case "IMPURITY":
-				name = "杂质"
-			case "OTHER":
-				name = "其他"
-			default:
-				name = "扣减"
-			}
-		}
-		if item.Category == "OTHER" && strings.TrimSpace(item.Remark) != "" {
-			name = "其他（" + strings.TrimSpace(item.Remark) + "）"
-		}
-		reasons = append(reasons, name+" "+itemAmount.String()+" 吨")
+		reasons = append(reasons, netAdjustmentItemName(item)+" "+itemAmount.String()+" 吨")
 	}
 	if len(reasons) == 0 {
 		name := strings.TrimSpace(ticket.NetAdjustmentCategoryName)

@@ -42,6 +42,7 @@ try {
   const config = JSON.parse(await readFile(configPath, 'utf8'))
   assert.equal('node' in config, false)
   assert.ok(config.jwt.secret.length >= 48)
+  assert.equal(Buffer.from(config.wecom.secret_key, 'base64').length, 32)
   assert.equal((await stat(configPath)).mode & 0o777, 0o600)
   assert.equal(config.database.url, 'postgres://127.0.0.1:1/not-connected')
   assert.equal((await stat(join(root, 'data/agent-images'))).isDirectory(), true)

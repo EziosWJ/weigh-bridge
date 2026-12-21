@@ -25,6 +25,7 @@ import (
 	"github.com/EziosWJ/weighbridge/server/internal/sysconfig"
 	"github.com/EziosWJ/weighbridge/server/internal/usermgmt"
 	"github.com/EziosWJ/weighbridge/server/internal/webui"
+	"github.com/EziosWJ/weighbridge/server/internal/wecomnotify"
 	"github.com/EziosWJ/weighbridge/server/internal/weighing"
 )
 
@@ -49,6 +50,7 @@ type Dependencies struct {
 	Weighing                     *weighing.Service
 	Camera                       *camera.Service
 	SerialScanner                *serialscanner.Service
+	WeComNotify                  *wecomnotify.Service
 }
 
 // Application is the assembled HTTP application and its process logger.
@@ -135,6 +137,11 @@ func New(cfg config.Config, readiness platformhttp.ReadinessChecker, deps Depend
 		business := router.Group("/api/weighing")
 		business.Use(auth.BearerMiddleware(deps.Auth))
 		camera.RegisterRoutes(business, camera.NewHandler(deps.Camera, deps.RBAC))
+	}
+	if deps.WeComNotify != nil {
+		business := router.Group("/api/weighing")
+		business.Use(auth.BearerMiddleware(deps.Auth))
+		wecomnotify.RegisterRoutes(business, wecomnotify.NewHandler(deps.WeComNotify, deps.RBAC))
 	}
 
 	system := router.Group("/api/system")

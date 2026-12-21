@@ -56,11 +56,11 @@ API 镜像通过 Node 构建阶段生成前端并嵌入 Go 二进制，最终镜
 首次本地开发前，在仓库根目录生成配置并填写本机值：
 
 ```zsh
-task init   # 生成 server/configs/config.dev.yaml：随机 JWT 与本机上传目录
+task init   # 生成 server/configs/config.dev.yaml：随机 JWT、企业微信密钥与本机上传目录
 # 编辑 server/configs/config.dev.yaml，至少替换 database.username/password
 ```
 
-`task init` 不覆盖已有配置，也不轮换已有 JWT。生成后可运行 `task doctor` 检查工具、配置与数据库是否就绪。
+`task init` 不覆盖已有配置，也不轮换已有 JWT 或企业微信 Secret 加密密钥；旧配置缺失 `wecom.secret_key` 时会补齐随机密钥。生成后可运行 `task doctor` 检查工具、配置与数据库是否就绪。
 
 数据库与 JWT 可以配置在 YAML 中。本机直接运行或 IDE 调试前，确认 `configs/config.dev.yaml` 中的值正确：
 
@@ -75,6 +75,10 @@ jwt:
 ```
 
 `database.url` 只能包含数据库地址、数据库名和连接参数，不能包含用户名或密码；应用会使用 `username`、`password` 生成最终的 PostgreSQL 连接串。
+
+`wecom.secret_key` 是厂端本地企业微信机器人 Secret 的 AES-256-GCM 加密密钥（base64 编码的 32 字节，可由 `APP_WECOM__SECRET_KEY` 覆盖），不得存入数据库或提交 Git。管理员在“本地管理 → 企业微信机器人”录入 Secret 后由后端加密保存，页面不回显明文。
+
+Server 生成企业微信通知图片时复用厂端渲染，运行主机需要 `python3`、Pillow 和中文字体（默认查找 Noto Sans CJK，也支持 `~/.fonts/NotoSansSC-Regular.ttf`；可用 `WEIGHBRIDGE_PRINT_FONT` 指定完整字体路径）。
 
 `.env` 只由 Docker Compose 读取，Go 程序不会自动加载它。直接执行 `go run` 或通过 VS Code 调试时，应使用 YAML 配置或在启动配置中显式注入环境变量。
 

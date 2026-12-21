@@ -1,12 +1,16 @@
 package agentprinter
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func sheet() *Sheet {
@@ -108,5 +112,195 @@ func TestPrepareContinuousPaperAndLegacyCompatibility(t *testing.T) {
 	}
 	if _, err := Prepare(sheet()); err != nil {
 		t.Fatalf("legacy sheet no longer accepted: %v", err)
+	}
+}
+
+func noticeSheet(reason string) *Sheet {
+	return &Sheet{
+		Template: "weighing-notice", Title: "过磅单已作废",
+		Marks: []string{"系统自动通知", "作废通知"},
+		Rows: [][]Field{
+			{{Label: "磅单号", Value: "GB001"}},
+			{{Label: "作废原因", Value: reason}},
+		},
+	}
+}
+
+func TestPrepareNoticeAllowsTwoThousandRuneReason(t *testing.T) {
+	reason := strings.Repeat("因", 1999) + "\x1b"
+	if utf8.RuneCountInString(reason) != 2000 {
+		t.Fatalf("fixture rune count = %d", utf8.RuneCountInString(reason))
+	}
+	data, err := Prepare(noticeSheet(reason))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Sheet
+	if err = json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(decoded.Rows[1][0].Value, "\x1b") {
+		t.Fatalf("control character not stripped: %q", decoded.Rows[1][0].Value)
+	}
+	if _, err := Prepare(noticeSheet(reason + "多")); err == nil {
+		t.Fatal("overlong notice reason accepted")
+	}
+	multi := noticeSheet("原因")
+	multi.Rows[0] = append(multi.Rows[0], Field{Label: "附加", Value: "x"})
+	if _, err := Prepare(multi); err == nil {
+		t.Fatal("multi-field notice row accepted")
+	}
+	// A zero-height notice is only valid for the notice template.
+	bad := noticeSheet("原因")
+	bad.Template = "weighing-compact-v3"
+	if _, err := Prepare(bad); err == nil {
+		t.Fatal("notice template escaped validation")
+	}
+}
+
+func TestRenderPNGProducesDecodableImages(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	if err := exec.Command("python3", "-c", "import PIL").Run(); err != nil {
+		t.Skip("Pillow not installed for python3")
+	}
+	font := os.Getenv("WEIGHBRIDGE_PRINT_FONT")
+	if font == "" {
+		font = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+	}
+	if _, err := os.Stat(font); err != nil {
+		t.Skipf("CJK font not available: %s", font)
+	}
+	weightCard := &Sheet{
+		Template: "weighing-compact-v3", Width: 241, Height: 93, Title: "过磅重量读数",
+		Marks:       []string{"系统采集数据", "首磅"},
+		Calibration: Calibration{WidthMM: 175, FormLengthMM: 93, Scale: 1},
+		Rows: [][]Field{
+			{{Label: "单号", Value: "RW001"}},
+			{{Label: "车牌", Value: "晋A12345"}, {Label: "业务", Value: "入厂卸货"}, {Label: "阶段", Value: "首磅"}},
+			{{Label: "供货方", Value: "某厂"}, {Label: "物料", Value: "高粱 / 一级"}},
+			{{Label: "本次读数（吨）", Value: "30.12"}},
+			{{Label: "毛重（吨）", Value: "30.12"}, {Label: "皮重（吨）", Value: "—"}, {Label: "净重（吨）", Value: "—"}},
+			{{Label: "采集时间", Value: "2026-10-19 20:29:05"}, {Label: "操作员", Value: "管理员"}},
+		},
+	}
+	chatCard := &Sheet{
+		Template: "weighing-chat-card", Title: "过磅重量读数",
+		Marks: []string{"系统采集数据", "首磅完成"},
+		Rows: [][]Field{
+			{{Label: "单号", Value: "RW001"}},
+			{{Label: "车牌", Value: "晋A12345"}, {Label: "业务", Value: "入厂卸货"}, {Label: "阶段", Value: "首磅"}},
+			{{Label: "本次读数（吨）", Value: "30.12"}},
+		},
+	}
+	notice := noticeSheet(strings.Repeat("原因说明", 500))
+	for name, sheet := range map[string]*Sheet{"weight-card": weightCard, "chat-card": chatCard, "notice": notice} {
+		t.Run(name, func(t *testing.T) {
+			data, err := RenderPNG(context.Background(), sheet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(data) < 8 || string(data[:8]) != "\x89PNG\r\n\x1a\n" {
+				t.Fatalf("output is not a PNG (%d bytes)", len(data))
+			}
+			if len(data) > 2<<20 {
+				t.Fatalf("PNG exceeds cloud media limit: %d bytes", len(data))
+			}
+		})
+	}
+}
+
+func TestPrepareWeightCardValidatesAndCleansFields(t *testing.T) {
+	card := &WeightCard{
+		StageCode: "first", Stage: "首磅", Business: "入厂卸货", Plate: "晋A12345",
+		Material: "高粱 / 一级", PartyLabel: "供货方", PartyName: "供货方甲",
+		DocLabel: "任务单号", DocNo: "RW-001\x1b", WeightLabel: "毛重", Reading: "30.125",
+		Gross: "30.125", Tare: "—", Net: "—", AdjustmentLabel: "扣减", Adjustment: "1.5",
+		AdjustmentDetail: "水分 1 吨、杂质 0.5 吨", CapturedAt: "2026-12-21 08:00:00",
+		SourceLabel: "系统采集数据",
+	}
+	data, err := PrepareWeightCard(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Template   string `json:"template"`
+		StageCode  string `json:"stageCode"`
+		DocNo      string `json:"docNo"`
+		SourceText string `json:"sourceLabel"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Template != "weighing-weight-card" || decoded.StageCode != "first" || decoded.DocNo != "RW-001 " {
+		t.Fatalf("decoded = %+v", decoded)
+	}
+	bad := *card
+	bad.StageCode = "unknown"
+	if _, err := PrepareWeightCard(&bad); err == nil {
+		t.Fatal("unknown stage code accepted")
+	}
+	bad = *card
+	bad.Reading = ""
+	if _, err := PrepareWeightCard(&bad); err == nil {
+		t.Fatal("missing reading accepted")
+	}
+	bad = *card
+	bad.Material = strings.Repeat("料", 161)
+	if _, err := PrepareWeightCard(&bad); err == nil {
+		t.Fatal("overlong material accepted")
+	}
+	bad = *card
+	bad.AdjustmentDetail = strings.Repeat("扣", 501)
+	if _, err := PrepareWeightCard(&bad); err == nil {
+		t.Fatal("overlong adjustment detail accepted")
+	}
+}
+
+func TestRenderWeightCardPNGProducesDecodableImage(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	if err := exec.Command("python3", "-c", "import PIL").Run(); err != nil {
+		t.Skip("Pillow not installed for python3")
+	}
+	font := os.Getenv("WEIGHBRIDGE_PRINT_FONT")
+	if font == "" {
+		for _, candidate := range []string{
+			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+			os.Getenv("HOME") + "/.fonts/NotoSansCJK-Regular.ttc",
+			os.Getenv("HOME") + "/.fonts/NotoSansSC-Regular.ttf",
+		} {
+			if _, err := os.Stat(candidate); err == nil {
+				font = candidate
+				break
+			}
+		}
+	}
+	if font == "" {
+		t.Skip("CJK font not available")
+	}
+	card := &WeightCard{
+		StageCode: "second", Stage: "回磅", Business: "出厂装货", Plate: "晋A12345",
+		Material: "高粱 / 一级", PartyLabel: "收货方", PartyName: "收货方甲",
+		DocLabel: "磅单号", DocNo: "GB001", WeightLabel: "净重", Reading: "17",
+		Gross: "31", Tare: "12.5", AdjustmentLabel: "扣减", Adjustment: "1.5",
+		AdjustmentDetail: "水分 1 吨、杂质 0.5 吨", Net: "17", CapturedAt: "2026-12-21 09:00:00",
+		SourceLabel: "系统采集数据",
+	}
+	data, err := RenderWeightCardPNG(context.Background(), card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 8 || string(data[:8]) != "\x89PNG\r\n\x1a\n" {
+		t.Fatalf("output is not a PNG (%d bytes)", len(data))
+	}
+	if len(data) > 2<<20 {
+		t.Fatalf("PNG exceeds media limit: %d bytes", len(data))
+	}
+	config, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width != 1240 || config.Height <= 600 {
+		t.Fatalf("weight card PNG config = %+v, err=%v", config, err)
 	}
 }

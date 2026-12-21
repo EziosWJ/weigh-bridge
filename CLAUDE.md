@@ -38,7 +38,7 @@
 
 ## 开发和验证入口
 
-在仓库根目录优先使用 Taskfile.yml：task init 生成 server/configs/config.dev.yaml（随机 JWT 与本机上传目录），task doctor 检查环境，task db:migrate 显式迁移，task api 与 task web 分别启动服务，task dev 先迁移再并行启动。
+在仓库根目录优先使用 Taskfile.yml：task init 生成 server/configs/config.dev.yaml（随机 JWT、企业微信 Secret 加密密钥与本机上传目录），task doctor 检查环境，task db:migrate 显式迁移，task api 与 task web 分别启动服务，task dev 先迁移再并行启动。
 
 Go 改动运行 task backend:check；Web 改动运行 task frontend:lint 与 task frontend:build；工程迁移运行 task check、task build:check。数据库改动加跑 task db:check（PostgreSQL 集成需要 Docker）。按实际改动选择入口，等价检查通过后无需重复执行底层命令；纯文档改动只检查文档。Swagger 入口 task backend:swagger；依赖缺失或锁文件变化时按需运行 npm ci。
 

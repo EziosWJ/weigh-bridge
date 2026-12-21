@@ -262,6 +262,84 @@ def init_site(site):
     return data
 
 
+DEPLOY_HELP = """weigh-bridge 厂端部署说明
+
+核心区别：
+  task deploy:init   只新增/修改本机厂端连接配置，不构建、不上传、不发布
+  task deploy        真正发布：预检 -> 构建 -> 上传 -> 备份 -> 迁移 -> 切换 release -> 重启 -> 健康检查
+  task deploy:help   显示本帮助
+
+一、新增厂端配置（推荐显式写 SITE）
+  task deploy:init SITE=fcc-04
+  不写 SITE 时也会先询问要新增的厂端名称；如果输入已有厂端名称，会提示并要求确认后才会修改。
+  只有显式执行 task deploy:init SITE=<已有厂端> 才直接进入修改流程。
+
+二、多厂端配置
+  每个厂端一个本机文件：.deploy/<厂端>.env（0600，不提交 Git）
+  task deploy:list                          查看已配置厂端
+  task deploy:config SITE=<厂端>            校验配置
+  多厂端执行 init/deploy/check/status 等命令时都必须带 SITE=<厂端>。
+
+三、发布流程
+  1. task deploy:check SITE=<厂端>                    只读预检
+  2. task deploy:init SITE=<厂端>                     首次配置厂端（不发布）
+  3. task deploy SITE=<厂端> COMPONENT=server         发布 Server（含内嵌 Web、迁移、串口 Agent）
+     task deploy SITE=<厂端> COMPONENT=agent          只发布打印 Agent
+     task deploy SITE=<厂端> COMPONENT=all            同机 Server + Agent 一起发布
+  4. task deploy:status SITE=<厂端>                   查看版本、服务、迁移状态
+     task deploy:history SITE=<厂端>                  查看发布与备份记录
+
+四、维护与回滚
+  task deploy:backup SITE=<厂端>                      手动备份数据库、配置和账本
+  task deploy:rollback SITE=<厂端> [VERSION=<release>] 回滚 release（不恢复数据库）
+
+注意：
+  - 部署脚本自动备份数据库/配置，并执行待执行迁移；迁移前若存在未决打印或活跃称重台会默认阻止，
+    确认现场无风险后才使用 FORCE=true task deploy SITE=<厂端>。
+  - 当前 Git 工作区未提交的改动也会参与构建；正式发布前建议先提交。
+  - 新主机首次装机仍按 docs/device/local-deployment.md 使用发布包和 install.sh。
+  - 详细说明：docs/device/one-click-deployment.md
+"""
+
+
+def ask_confirm(label):
+    answer = input(label + " [y/N] > ").strip().lower()
+    return answer in ("y", "yes", "是")
+
+
+def resolve_init_site():
+    requested = (os.environ.get("SITE") or os.environ.get("DEPLOY_SITE") or "").strip()
+    available = list_sites()
+    interactive = sys.stdin.isatty()
+    if requested:
+        if not SITE_RE.fullmatch(requested):
+            raise ValueError("SITE 只能包含字母、数字、点、下划线和连字符")
+        path = CONFIG_DIR / (requested + ".env")
+        print("%s：%s（%s）" % ("将修改已有厂端配置" if path.exists() else "将新增厂端配置", requested, path))
+        return requested
+    if not interactive:
+        if available:
+            raise ValueError("非交互模式请指定 SITE=<厂端>，已有配置：" + ", ".join(available))
+        raise ValueError("非交互模式配置厂端请指定 SITE=<厂端>，例如 task deploy:init SITE=fcc-04")
+    if available:
+        print("已配置厂端：" + ", ".join(available))
+    while True:
+        prompt_label = "要新增的厂端名称（例如 fcc-04）" if available else "要新增的厂端名称"
+        site = ask(prompt_label, "" if available else "fcc")
+        if not SITE_RE.fullmatch(site):
+            print("厂端名称只能包含字母、数字、点、下划线和连字符，请重新输入")
+            continue
+        path = CONFIG_DIR / (site + ".env")
+        if path.exists():
+            print("提示：厂端 %s 已存在（%s），继续将修改现有配置。" % (site, path))
+            if not ask_confirm("确认修改这个已有厂端？"):
+                print("已取消修改，请重新输入新的厂端名称。")
+                continue
+        else:
+            print("将新增厂端配置：%s（%s）" % (site, path))
+        return site
+
+
 def choose_site(action):
     requested = (os.environ.get("SITE") or os.environ.get("DEPLOY_SITE") or "").strip()
     available = list_sites()
@@ -272,15 +350,6 @@ def choose_site(action):
     if len(available) == 1:
         return available[0], CONFIG_DIR / (available[0] + ".env"), False
     interactive = sys.stdin.isatty()
-    if action == "init":
-        if not interactive:
-            raise ValueError("检测到多个厂端配置，请指定 SITE=<厂端>")
-        if available:
-            print("已配置厂端：" + ", ".join(available))
-        site = ask("要配置的厂端名称", available[0] if len(available) == 1 else "fcc")
-        if not SITE_RE.fullmatch(site):
-            raise ValueError("SITE 只能包含字母、数字、点、下划线和连字符")
-        return site, CONFIG_DIR / (site + ".env"), False
     if not available:
         if action == "deploy" and interactive:
             site = ask("要部署的厂端名称", "fcc")
@@ -877,6 +946,7 @@ def run_rollback(ssh, cfg, state):
 
 def main(action):
     if action not in (
+        "help",
         "init",
         "config",
         "list",
@@ -888,6 +958,9 @@ def main(action):
         "rollback",
     ):
         raise ValueError("未知动作：" + action)
+    if action == "help":
+        print(DEPLOY_HELP.rstrip())
+        return
     if action == "list":
         sites = list_sites()
         if not sites:
@@ -937,10 +1010,12 @@ def main(action):
             raise SystemExit(1)
         return
 
-    site, path, needs_init = choose_site(action)
     if action == "init":
+        site = resolve_init_site()
         init_site(site)
         return
+
+    site, path, needs_init = choose_site(action)
     if needs_init or not path.exists():
         if not sys.stdin.isatty():
             raise ValueError("厂端 %s 尚未配置，请先运行 task deploy:init SITE=%s" % (site, site))

@@ -177,6 +177,26 @@ func (h *Hub) Image(id string) (p.Image, error) {
 	return p.Image{ID: id, View: view, URL: "/api/weighing/agent-images/" + id, SHA256: hex.EncodeToString(sum[:]), Source: "agent", Status: "captured"}, nil
 }
 
+// ReadLocalImage reads a validated historical Agent image from the local
+// history directory. The id must match the Agent image naming contract.
+func (h *Hub) ReadLocalImage(id string) ([]byte, error) {
+	if _, ok := ParseImageID(id); !ok {
+		return nil, fmt.Errorf("invalid image reference")
+	}
+	h.gate.RLock()
+	dir := h.localImageDir
+	h.gate.RUnlock()
+	if dir == "" {
+		return nil, os.ErrNotExist
+	}
+	path := filepath.Join(dir, id)
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, os.ErrNotExist
+	}
+	return os.ReadFile(path)
+}
+
 // SetLocalImageDir configures the single local history directory independently
 // of the current device connection and mutable scale code. Capture validation
 // continues to use Image and the connected device's exact identity.

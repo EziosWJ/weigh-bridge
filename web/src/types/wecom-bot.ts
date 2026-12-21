@@ -1,0 +1,107 @@
+export type WecomSecretAction = "keep" | "set" | "clear";
+export type WecomWeightNotifyFormat = "image" | "text";
+export type WecomTextTemplate = "detailed" | "simple";
+export type WecomPreviewStage = "first" | "second";
+export type WecomPhotoMode = "all" | "selected" | "none";
+
+export interface WecomPhotoCamera {
+  id: number;
+  publicId: string;
+  name: string;
+  captureEnabled: boolean;
+  enabled: boolean;
+}
+
+export type WecomConnectionState =
+  | "disabled"
+  | "unconfigured"
+  | "connecting"
+  | "connected"
+  | "error";
+
+export interface WecomChatHint {
+  chatId: string;
+  chatType: string;
+  lastSender: string;
+  lastMessageAt: string;
+}
+
+export interface WecomQueueStats {
+  pending: number;
+  sending: number;
+  sent: number;
+  failed: number;
+}
+
+export interface WecomConnectionStatus {
+  state: WecomConnectionState;
+  lastError: string;
+  lastErrorAt?: string | null;
+  lastConnectedAt?: string | null;
+}
+
+export interface WecomBotConfig {
+  enabled: boolean;
+  botId: string;
+  secretConfigured: boolean;
+  secretMasked: string;
+  chatId: string;
+  displayName: string;
+  weightNotifyFormat: WecomWeightNotifyFormat;
+  textTemplate: WecomTextTemplate;
+  photoMode: WecomPhotoMode;
+  photoCameraIds: number[];
+  photoCameras: WecomPhotoCamera[];
+  version: number;
+  keyConfigured: boolean;
+  connection: WecomConnectionStatus;
+  chatHints: WecomChatHint[];
+  queue: WecomQueueStats;
+  updateTime?: string | null;
+}
+
+export interface WecomBotInput {
+  enabled: boolean;
+  botId: string;
+  secretAction: WecomSecretAction;
+  secret?: string;
+  chatId: string;
+  displayName: string;
+  weightNotifyFormat: WecomWeightNotifyFormat;
+  textTemplate: WecomTextTemplate;
+  photoMode: WecomPhotoMode;
+  photoCameraIds: number[];
+  version: number;
+}
+
+export interface WecomPreviewInput {
+  stage: WecomPreviewStage;
+  format: WecomWeightNotifyFormat;
+  textTemplate: WecomTextTemplate;
+}
+
+export interface WecomPreviewResult {
+  format: WecomWeightNotifyFormat;
+  stage: WecomPreviewStage;
+  textTemplate?: WecomTextTemplate;
+  text?: string;
+  imageDataUrl?: string;
+}
+
+export interface WecomTestInput {
+  chatId?: string;
+}
+
+export interface WecomTestResult {
+  sent: boolean;
+  chatId: string;
+  code: string;
+}
+
+export const wecomStateLabels: Record<WecomConnectionState, string> = {
+  disabled: "已停用",
+  unconfigured: "未配置",
+  connecting: "连接中",
+  connected: "已连接",
+  error: "连接失败",
+};

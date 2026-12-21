@@ -305,3 +305,57 @@ func TestInitializeOmitsLegacyAgentBindings(t *testing.T) {
 		t.Fatal("init removed comments")
 	}
 }
+
+func TestInitializeGeneratesAndPreservesWeComSecretKey(t *testing.T) {
+	checkout(t)
+	output, err := invoke(t, "init")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := cfg.WeCom.SecretKeyBytes()
+	if err != nil || len(key) != 32 {
+		t.Fatalf("generated wecom key = %v, err=%v", key, err)
+	}
+	if strings.Contains(output, cfg.WeCom.SecretKey) {
+		t.Fatal("initialization output exposed wecom secret key")
+	}
+	path := filepath.Join("configs", "config.dev.yaml")
+	contents, _ := os.ReadFile(path)
+	doc, err := yaml.Parser().Unmarshal(contents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(doc, "wecom")
+	legacy, err := yaml.Parser().Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(t, "init"); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.JWT != cfg.JWT {
+		t.Fatal("wecom key backfill changed existing JWT")
+	}
+	if _, err := updated.WeCom.SecretKeyBytes(); err != nil {
+		t.Fatalf("wecom key was not backfilled: %v", err)
+	}
+	before, _ := os.ReadFile(path)
+	if _, err := invoke(t, "init"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(before, after) {
+		t.Fatal("repeated initialization changed existing wecom key")
+	}
+}

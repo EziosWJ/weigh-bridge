@@ -358,8 +358,13 @@ tasks:
     cmds:
       - node scripts/check-local-release.mjs '{{.PACKAGE_DIR}}'
 
+  deploy:help:
+    desc: 查看厂端部署流程与常用命令
+    cmds:
+      - bash scripts/deploy/run.sh help
+
   deploy:init:
-    desc: 交互配置本机厂端部署信息（SITE=<厂端>）
+    desc: 新增或修改本机厂端部署信息（SITE=<厂端>）
     env:
       SITE: '{{.SITE | default .site | default ""}}'
     cmds:

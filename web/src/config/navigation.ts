@@ -5,6 +5,7 @@ import {
   ListChecks,
   LayoutDashboard,
   Bell,
+  Bot,
   Camera,
   Cloud,
   Database,
@@ -77,6 +78,7 @@ export const notificationManageNavItem: NavItem = {
 export const announcementManageNavItem: NavItem = { label: "公告管理", path: "/system/announcement", icon: FileText, sortOrder: 0 };
 export const agentMaintenanceNavItem: NavItem = { label: "设备维护", path: "/system/agent-maintenance", icon: Wrench, sortOrder: 5 };
 export const cameraManagementNavItem: NavItem = { label: "摄像头管理", path: "/weighing/cameras", icon: Camera, sortOrder: 6 };
+export const wecomBotNavItem: NavItem = { label: "企业微信机器人", path: "/system/wecom-bot", icon: Bot, sortOrder: 7 };
 export const localManagementNavItem: NavItem = {
   label: "本地管理", path: "/local-management", icon: Shield, sortOrder: 0,
   children: [
@@ -298,6 +300,7 @@ export function buildAppNavigation({
     permissionCodes.includes("system:role") ? localManagementNavItem.children?.[1] : undefined,
     maintenanceItem,
     permissionCodes.includes("weighing:camera:view") ? cameraManagementNavItem : undefined,
+    permissionCodes.includes("weighing:wecom:view") ? wecomBotNavItem : undefined,
   ].filter((item): item is NavItem => Boolean(item));
   const localItems = localChildren.length
     ? [...base, { ...localManagementNavItem, children: localChildren }]
@@ -407,6 +410,7 @@ export const staticRouteTitleMap: Record<string, string> = {
   "/system/file": "文件管理",
   "/system/notification": "通知管理",
   "/system/agent-maintenance": "设备维护",
+  "/system/wecom-bot": "企业微信机器人",
   "/monitor": "系统监控",
   "/monitor/server": "服务器监控",
   "/account/profile": "个人中心",

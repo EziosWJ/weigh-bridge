@@ -37,7 +37,7 @@ task doctor
 task dev
 ```
 
-`task init` 生成随机 JWT 及本机上传目录配置，保留已有文件，不创建数据库；`task dev` 显式迁移后启动 API（8900）与 Web（5173）。配置缺失、端口及初始化细则见[开发初始化](docs/development-initialization.md)。真实凭据仅放忽略的本地配置。
+`task init` 生成随机 JWT、企业微信 Secret 加密密钥及本机上传目录配置，保留已有文件，不创建数据库；`task dev` 显式迁移后启动 API（8900）与 Web（5173）。配置缺失、端口及初始化细则见[开发初始化](docs/development-initialization.md)。真实凭据仅放忽略的本地配置。
 
 在 Linux／WSL 上联调地磅和车牌识别时，另开终端运行 `task device:lab`。它会自动启动 D12 虚拟串口、车牌识别模拟和开发 Agent，同一个页面即可操作重量和车牌。首次绑定及使用步骤见[本地设备联调台](docs/device/device-lab.md)。
 
@@ -58,15 +58,18 @@ task dev
 
 按实际改动选择检查，纯文档只检查文档；全部任务可用 `task tasks` 查看。数据库测试不连接真实业务库，结束清理临时资源。API 启动不自动建表或迁移。
 
-已安装厂端可在仓库根目录一键升级，首次运行 `task deploy:init` 交互保存本机配置：
+已安装厂端可在仓库根目录一键升级，首次运行 `task deploy:init SITE=<厂端>` 交互保存本机配置；忘记流程时运行 `task deploy:help`：
 
 ```sh
-task deploy:init
+task deploy:help                            # 查看部署流程与命令示例
+task deploy:init SITE=<厂端>                # 新增/修改本机部署配置（不发布）
 task deploy SITE=<厂端> COMPONENT=server   # 业务服务 + 内嵌 Web
 task deploy SITE=<厂端> COMPONENT=agent    # 打印 Agent
 task deploy:check SITE=<厂端>              # 只读预检
 task deploy:status SITE=<厂端>             # 版本、服务和迁移状态
 ```
+
+多个厂端时每个厂端对应 `.deploy/<厂端>.env`，所有命令必须带 `SITE=<厂端>`；未带 `SITE` 运行 `task deploy:init` 会先询问新厂端名称，输入已有名称需确认后才会修改。
 
 `.deploy/<厂端>.env` 仅保存在本机（`0600`，已忽略），不会提交 Git。部署自动完成增量构建、上传、数据库备份、迁移、切换 release、启动和健康检查，不重复运行测试。完整字段、备份范围、迁移闸门与回滚边界见[厂端一键部署](docs/device/one-click-deployment.md)；首次装机仍使用[本厂部署说明](docs/device/local-deployment.md)。
 

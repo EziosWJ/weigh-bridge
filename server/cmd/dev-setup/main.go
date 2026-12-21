@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -71,6 +72,15 @@ func initialize(driver string, out io.Writer) error {
 			if maintenanceErr != nil {
 				return maintenanceErr
 			}
+			wecomKey, keyErr := randomWeComKey()
+			if keyErr != nil {
+				return keyErr
+			}
+			updated, keyChanged, keyErr := withWeComSecretKey(updated, wecomKey)
+			if keyErr != nil {
+				return keyErr
+			}
+			changed = changed || keyChanged
 			if changed {
 				// Replace atomically; do not risk truncating existing credentials.
 				temporary, createErr := os.CreateTemp(filepath.Dir(path), ".config.dev.maintenance-*")
@@ -86,7 +96,7 @@ func initialize(driver string, out io.Writer) error {
 				if err := os.Rename(temporary.Name(), path); err != nil {
 					return errors.New("无法保存维护目录配置")
 				}
-				fmt.Fprintln(out, "[已补充] 缺失的维护目录；已有 JWT、数据库与其他配置保留。请重启 API 读取配置。")
+				fmt.Fprintln(out, "[已补充] 缺失的可选配置项；已有密钥、数据库与其他配置保留。请重启 API 读取配置。")
 			}
 		}
 		fmt.Fprintln(out, "[保留] config.dev.yaml 已存在；已有配置与 JWT 保留（仅补齐缺失项）。")
@@ -114,7 +124,11 @@ func initialize(driver string, out io.Writer) error {
 	if _, err := rand.Read(secret); err != nil {
 		return errors.New("无法生成 JWT 随机密钥")
 	}
-	contents, err := render(string(template), driver, filepath.Join(root, ".data", "uploads"), hex.EncodeToString(secret))
+	wecomKey, err := randomWeComKey()
+	if err != nil {
+		return err
+	}
+	contents, err := render(string(template), driver, filepath.Join(root, ".data", "uploads"), hex.EncodeToString(secret), wecomKey)
 	if err != nil {
 		return err
 	}
@@ -132,7 +146,7 @@ func initialize(driver string, out io.Writer) error {
 		_ = os.Remove(path)
 		return errors.New("开发配置写入失败；检查磁盘空间和目录权限后重试")
 	}
-	fmt.Fprintln(out, "[已生成] config.dev.yaml，包含独立的随机 JWT、Agent 连接密钥、本机上传及维护目录。")
+	fmt.Fprintln(out, "[已生成] config.dev.yaml，包含独立的随机 JWT、企业微信加密密钥、本机上传及维护目录。")
 	if driver == database.DriverPostgres {
 		fmt.Fprintln(out, "先填写 database.url、database.username、database.password，并准备对应 PostgreSQL 数据库；不会自动创建数据库或启动 Docker。")
 	}
@@ -146,7 +160,7 @@ func initialize(driver string, out io.Writer) error {
 // the replaced value lines differ from it. Substitution is keyed on the section
 // and field names rather than on template values, so editing a placeholder does
 // not silently stop the substitution.
-func render(template, driver, uploads, secret string) (string, error) {
+func render(template, driver, uploads, secret, wecomKey string) (string, error) {
 	if driver != database.DriverPostgres {
 		return "", errors.New("参数无效；使用 --database postgres")
 	}
@@ -170,6 +184,8 @@ func render(template, driver, uploads, secret string) (string, error) {
 			switch field {
 			case "jwt.secret":
 				line = "  secret: " + secret
+			case "wecom.secret_key":
+				line = "  secret_key: " + wecomKey
 			case "file.storage_root":
 				line = "  storage_root: " + uploads
 			case "maintenance.enabled":
@@ -180,7 +196,7 @@ func render(template, driver, uploads, secret string) (string, error) {
 		}
 		out = append(out, line)
 	}
-	required := []string{"jwt.secret", "file.storage_root"}
+	required := []string{"jwt.secret", "file.storage_root", "wecom.secret_key"}
 
 	for _, field := range required {
 		if !filled[field] {
@@ -195,7 +211,7 @@ func diagnose(ctx context.Context, selectedDriver string, out io.Writer) error {
 	if err != nil {
 		// YAML/type errors can echo values. Only report known field names, never
 		// the original error, database URL, password or JWT secret.
-		fields := regexp.MustCompile(`\b(?:database|jwt|file|http|auth|monitoring|cors|log|service|swagger)\.[a-z_]+|APP_ENV|APP_CONFIG_PROFILE`).FindAllString(err.Error(), -1)
+		fields := regexp.MustCompile(`\b(?:database|jwt|wecom|file|http|auth|monitoring|cors|log|service|swagger)\.[a-z_]+|APP_ENV|APP_CONFIG_PROFILE`).FindAllString(err.Error(), -1)
 		fmt.Fprintln(out, "[失败] 配置无效；检查 YAML 格式、数据库配置、JWT 和绝对上传目录，以及 APP_ 环境变量覆盖。")
 		if len(fields) != 0 {
 			fmt.Fprintln(out, "检查字段："+strings.Join(fields, ", "))
@@ -207,6 +223,14 @@ func diagnose(ctx context.Context, selectedDriver string, out io.Writer) error {
 	}
 	if selectedDriver != "" && selectedDriver != cfg.Database.Driver {
 		return errors.New("所选数据库与有效配置不一致；检查开发配置和 APP_ 环境变量覆盖")
+	}
+	if cfg.WeCom.SecretKey == "" {
+		fmt.Fprintln(out, "[提示] 未配置 wecom.secret_key；企业微信机器人 Secret 无法加密保存或解密。请重新运行 task init 补齐，或设置 APP_WECOM__SECRET_KEY。")
+	} else if _, keyErr := cfg.WeCom.SecretKeyBytes(); keyErr != nil {
+		fmt.Fprintln(out, "[失败] wecom.secret_key 无效；必须是 base64 编码的 32 字节密钥。")
+		return errors.New("修复配置后重新运行 task doctor")
+	} else {
+		fmt.Fprintln(out, "[通过] 企业微信 Secret 本地加密密钥格式有效")
 	}
 	fmt.Fprintln(out, "[通过] 开发配置（数据库："+cfg.Database.Driver+"；已应用 APP_ 环境变量覆盖）")
 	startTask := "task dev"
@@ -223,6 +247,63 @@ func diagnose(ctx context.Context, selectedDriver string, out io.Writer) error {
 	fmt.Fprintln(out, "[通过] 数据库连接（未执行迁移；此检查不代表 schema 已更新）")
 	fmt.Fprintln(out, "下一步："+startTask+"；启动后检查 /health 和 /ready")
 	return nil
+}
+
+func randomWeComKey() (string, error) {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return "", errors.New("无法生成企业微信 Secret 加密密钥")
+	}
+	return base64.StdEncoding.EncodeToString(key), nil
+}
+
+// withWeComSecretKey backfills an absent wecom.secret_key without changing
+// any existing configuration or comments.
+func withWeComSecretKey(contents, key string) (string, bool, error) {
+	document, err := yaml.Parser().Unmarshal([]byte(contents))
+	if err != nil {
+		return contents, false, nil
+	}
+	section, ok := document["wecom"].(map[string]any)
+	if document["wecom"] != nil && !ok {
+		return contents, false, nil
+	}
+	if _, found := section["secret_key"]; found {
+		if value, isString := section["secret_key"].(string); !isString || strings.TrimSpace(value) != "" {
+			return contents, false, nil
+		}
+		return contents, false, nil
+	}
+	if section == nil {
+		section = map[string]any{}
+	}
+	encoded, err := yaml.Parser().Marshal(map[string]any{"wecom": map[string]any{"secret_key": key}})
+	if err != nil {
+		return "", false, err
+	}
+	lines := strings.Split(contents, "\n")
+	for i, line := range lines {
+		if !regexp.MustCompile(`^wecom\s*:`).MatchString(line) {
+			continue
+		}
+		remainder := strings.TrimSpace(strings.SplitN(line, ":", 2)[1])
+		if remainder != "" && !strings.HasPrefix(remainder, "#") {
+			section["secret_key"] = key
+			encoded, err = yaml.Parser().Marshal(map[string]any{"wecom": section})
+			if err != nil {
+				return "", false, err
+			}
+			lines[i] = strings.TrimSuffix(string(encoded), "\n")
+		} else {
+			value, err := yaml.Parser().Marshal(map[string]any{"secret_key": key})
+			if err != nil {
+				return "", false, err
+			}
+			lines[i] += "\n  " + strings.TrimSuffix(string(value), "\n")
+		}
+		return strings.Join(lines, "\n"), true, nil
+	}
+	return strings.TrimRight(contents, "\n") + "\n\n" + string(encoded), true, nil
 }
 
 // Only backfill absent development settings. An explicit empty directory keeps

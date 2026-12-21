@@ -34,3 +34,8 @@ maintenance:
 # Agent 不登录用户账号，仅依赖该 socket 的文件权限调用内部扫码接口。
 serial_agent:
   socket_path: /tmp/weighbridge-serial-agent.sock
+
+# 企业微信机器人 Secret 的本地加密密钥（base64 编码的 32 字节）。
+# 生成 config.dev.yaml 时会写入随机密钥；更换后已保存的 Secret 需重新录入。
+wecom:
+  secret_key: replace-with-base64-32-byte-local-key

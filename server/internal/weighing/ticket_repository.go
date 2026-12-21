@@ -345,6 +345,9 @@ func (r *Repository) ConfirmSecond(ctx context.Context, id int64, in Confirmatio
 		if err := tx.Save(&task).Error; err != nil {
 			return out, err
 		}
+		if err := enqueueWecomSecondWeigh(tx, task, ticket, second); err != nil {
+			return out, err
+		}
 		out.result = CommandResult{TaskID: id, RecordID: second.ID, TicketID: ticket.ID, TaskVersion: task.Version, Status: task.Status}
 		out.event.Before = snapshot(task.Business)
 		out.event.After = snapshot(ticketView(ticket))

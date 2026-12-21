@@ -41,7 +41,7 @@ Agent-only 只要求 Agent 主机可访问的 Server 地址，不需要业务数
    bash install.sh --component agent --server-url http://192.168.1.10:18900 "$HOME/weighbridge"
    ```
 
-   数据库账号密码可写在 `WEIGHBRIDGE_DATABASE_URL` 中，也可单独设置 `WEIGHBRIDGE_DATABASE_USERNAME`／`WEIGHBRIDGE_DATABASE_PASSWORD`。安装器校验二进制与 manifest，生成随机 JWT 和受限配置，建立持久目录；已有配置、数据及 unit 不被静默覆盖，不自动迁移或启动服务，也不创建 `current`。
+   数据库账号密码可写在 `WEIGHBRIDGE_DATABASE_URL` 中，也可单独设置 `WEIGHBRIDGE_DATABASE_USERNAME`／`WEIGHBRIDGE_DATABASE_PASSWORD`。安装器校验二进制与 manifest，生成随机 JWT、企业微信 Secret 加密密钥和受限配置，建立持久目录；已有配置、数据及 unit 不被静默覆盖，不自动迁移或启动服务，也不创建 `current`。
 3. 组件安装完成后核对依赖检查结果。Agent 侧缺少 CUPS 工具或指定队列会明确报错；串口当前不存在只提示，设备接入后在维护页填写实际路径。隔离测试可用 `--skip-dependency-check`，生产安装不使用该参数。
 4. 仅 Server（或同机）执行迁移。进入 `$HOME/weighbridge/releases/<版本>`：
 
@@ -127,7 +127,7 @@ MediaMTX 可部署在本厂任意可达主机，以原生二进制配合 [mediam
 
 ## 升级、维护退出与回退
 
-已安装厂端可优先使用[厂端一键部署](one-click-deployment.md)：`task deploy:init` 保存本机配置后运行 `task deploy SITE=<厂端>`，自动完成增量构建、备份、迁移、切换 release、启动和验证。本节保留手工安装与手工升级流程，用于首次装机、脚本不适用或需要逐步核对的场景。
+已安装厂端可优先使用[厂端一键部署](one-click-deployment.md)：`task deploy:init SITE=<厂端>` 保存本机配置后运行 `task deploy SITE=<厂端>`（忘记流程可运行 `task deploy:help`），自动完成增量构建、备份、迁移、切换 release、启动和验证。本节保留手工安装与手工升级流程，用于首次装机、脚本不适用或需要逐步核对的场景。
 
 升级前停止接单并查询未决称重／打印，核实结果；保留未知状态，不自动重打。停止 Server 与 Agent 服务，备份数据库、整个持久 `configs`、`data`、`agent`（包括 `agent.env`、维护 JSON、审计、暂停标志、身份文件及 `state` 下全部账本）。打印账本不清空、不重建。
 

@@ -80,6 +80,10 @@ export const router = createBrowserRouter([
         lazy: () => import("@/pages/agent-maintenance").then((module) => ({ Component: module.AgentMaintenancePage })),
       },
       {
+        path: "system/wecom-bot",
+        lazy: () => import("@/pages/wecom-bot").then((module) => ({ Component: module.WeComBotPage })),
+      },
+      {
         path: "forms/basic",
         lazy: () => import("@/pages/form-example").then((module) => ({ Component: module.FormExamplePage })),
       },

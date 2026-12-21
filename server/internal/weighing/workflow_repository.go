@@ -720,6 +720,9 @@ func (r *Repository) ConfirmFirst(ctx context.Context, in ConfirmationInput, e a
 				return out, RejectionError("流转单已被其他任务绑定，请重新查询")
 			}
 		}
+		if err := enqueueWecomFirstWeigh(tx, task, record); err != nil {
+			return out, err
+		}
 		out.result = CommandResult{TaskID: task.ID, RecordID: record.ID, TaskVersion: 1, Status: task.Status}
 		out.event.After = snapshot(task.Business)
 		out.event.SampleID = ptr(sample.ID)

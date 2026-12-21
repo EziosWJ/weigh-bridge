@@ -62,6 +62,12 @@ func TestSchemaAndSeedResponsibilitiesStaySeparate(t *testing.T) {
 			initialState := regexp.MustCompile(`(?m)^INSERT INTO wb_sync_reconcile_state \(id\) VALUES \(1\);\s*$`)
 			contents = initialState.ReplaceAll(contents, nil)
 		}
+		if filepath.Base(name) == "00051_wecom_notify.sql" {
+			// The singleton bot configuration row is required immediately after
+			// schema migration, including upgrades that apply seeds separately.
+			initialState := regexp.MustCompile(`(?m)^INSERT INTO wb_wecom_bot_config \(id\) VALUES \(1\);\s*$`)
+			contents = initialState.ReplaceAll(contents, nil)
+		}
 		if filepath.Base(name) == "00013_sample_without_timeout.sql" {
 			// Restore the former NOT NULL constraint on rollback with a data backfill.
 			// Keep rejecting any other DML, including seed inserts.

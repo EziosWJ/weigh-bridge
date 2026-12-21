@@ -90,6 +90,9 @@ func (r *Repository) ConfirmMobileFirst(ctx context.Context, in MobileConfirmInp
 			return out, err
 		}
 		task.CurrentFirstRecordID = ptr(record.ID)
+		if err := enqueueWecomFirstWeigh(tx, task, record); err != nil {
+			return out, err
+		}
 		out.result = CommandResult{TaskID: task.ID, RecordID: record.ID, TaskVersion: task.Version, Status: task.Status}
 		out.event.After = snapshot(task.Business)
 		return out, nil
@@ -160,6 +163,9 @@ func (r *Repository) ConfirmMobileSecond(ctx context.Context, taskID int64, in M
 		task.UpdateTime = now
 		task.Version++
 		if err := tx.Save(&task).Error; err != nil {
+			return out, err
+		}
+		if err := enqueueWecomSecondWeigh(tx, task, ticket, second); err != nil {
 			return out, err
 		}
 		out.result = CommandResult{TaskID: task.ID, RecordID: second.ID, TicketID: ticket.ID, TaskVersion: task.Version, Status: task.Status}

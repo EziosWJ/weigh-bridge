@@ -74,3 +74,8 @@ monitoring:
 master_sync:
   enabled: false
   address: ""
+
+# 企业微信机器人 Secret 的本地加密密钥（base64 编码的 32 字节）。
+# 生产/开发环境由初始化脚本写入随机值，也可用 APP_WECOM__SECRET_KEY 覆盖。
+wecom:
+  secret_key: ""

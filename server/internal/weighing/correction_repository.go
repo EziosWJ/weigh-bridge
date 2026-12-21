@@ -76,7 +76,18 @@ func (r *Repository) TerminateTask(ctx context.Context, id int64, in TaskActionI
 		task.TerminateReason = in.Reason
 		task.UpdateTime = now
 		task.Version++
+		var first *WeighRecord
+		if task.CurrentFirstRecordID != nil {
+			record, err := findOne[WeighRecord](tx, *task.CurrentFirstRecordID)
+			if err != nil {
+				return out, err
+			}
+			first = &record
+		}
 		if err := tx.Save(&task).Error; err != nil {
+			return out, err
+		}
+		if err := enqueueWecomTaskTerminate(tx, task, first, name); err != nil {
 			return out, err
 		}
 		if err := tx.Model(&TripBinding{}).Where("task_id=? AND status='bound'", id).Updates(map[string]any{
@@ -167,6 +178,9 @@ func (r *Repository) ManualReturn(ctx context.Context, id int64, in ManualReturn
 		if err := tx.Save(&task).Error; err != nil {
 			return out, err
 		}
+		if err := enqueueWecomSecondWeigh(tx, task, ticket, record); err != nil {
+			return out, err
+		}
 		out.result = CommandResult{TaskID: id, RecordID: record.ID, TicketID: ticket.ID, TaskVersion: task.Version, Status: task.Status}
 		out.event.Before = snapshot(map[string]any{"status": "awaiting_second", "first": first, "taskVersion": in.Version})
 		out.event.After = snapshot(map[string]any{"record": record, "ticket": ticketView(ticket), "taskVersion": task.Version})
@@ -208,6 +222,9 @@ func (r *Repository) VoidTicket(ctx context.Context, id int64, in VoidInput, e a
 		task.Version++
 		task.UpdateTime = now
 		if err := tx.Model(&task).Updates(map[string]any{"version": task.Version, "update_time": now}).Error; err != nil {
+			return out, err
+		}
+		if err := enqueueWecomTicketVoid(tx, task, ticket, name); err != nil {
 			return out, err
 		}
 		out.event.Before = snapshot(ticketView(before))
@@ -403,6 +420,9 @@ func (r *Repository) ReopenTicket(ctx context.Context, id int64, in ReopenInput,
 		task.Version++
 		task.UpdateTime = time.Now().UTC()
 		if err := tx.Save(&task).Error; err != nil {
+			return out, err
+		}
+		if err := enqueueWecomTicketReopen(tx, task, ticket); err != nil {
 			return out, err
 		}
 		out.result.TicketID = ticket.ID

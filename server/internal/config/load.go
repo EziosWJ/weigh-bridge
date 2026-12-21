@@ -170,6 +170,7 @@ func defaultValues() map[string]interface{} {
 		"monitoring.enabled":                     false,
 		"weighing.session_ttl":                   "60s",
 		"weighing.image_dir":                     "data/agent-images",
+		"wecom.secret_key":                       "",
 		"monitoring.source":                      "native",
 		"monitoring.socket_path":                 "/run/weighbridge/host-monitor.sock",
 		"monitoring.timeout":                     "4s",
