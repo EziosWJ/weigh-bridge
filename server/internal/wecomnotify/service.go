@@ -367,7 +367,7 @@ func (s *Service) SaveConfig(ctx context.Context, in BotConfigInput, e audit.Eve
 		return BotConfigView{}, ErrKeyMissing
 	}
 	if in.Enabled {
-		if botID == "" || ciphertext == "" || chatID == "" {
+		if botID == "" || ciphertext == "" {
 			return BotConfigView{}, ErrInvalid
 		}
 	}
@@ -585,9 +585,9 @@ func (s *Service) reconcile(ctx context.Context, force bool) error {
 		s.mu.Unlock()
 		return nil
 	}
-	if cfg.BotID == "" || cfg.SecretCiphertext == "" || cfg.ChatID == "" {
+	if cfg.BotID == "" || cfg.SecretCiphertext == "" {
 		s.stopActive()
-		s.setFailure(cfg.BotID, "请先完整填写 BotID、Secret 与目标群 chatid", false, cfg.BotID, cfg.BotID+"\x00"+cfg.SecretCiphertext+"\x00"+cfg.ChatID)
+		s.setFailure(cfg.BotID, "请先完整填写 BotID 与 Secret", false, cfg.BotID, cfg.BotID+"\x00"+cfg.SecretCiphertext)
 		return nil
 	}
 	if !s.keyConfigured() {

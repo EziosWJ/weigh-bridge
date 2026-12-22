@@ -197,7 +197,6 @@ export function WeComBotPage() {
     }
     if (enabled) {
       if (!trimmedBotId) { setActionError("请填写 BotID。"); return; }
-      if (!trimmedChatId) { setActionError("请填写目标群 chatid。"); return; }
       if (!clearSecret && !secret.trim() && !config.secretConfigured) {
         setActionError("请填写机器人 Secret。");
         return;
@@ -329,7 +328,7 @@ export function WeComBotPage() {
                 <Field label="厂名 / 机器人标识" htmlFor="wecom-display-name" hint="用于测试消息抬头，便于在群内区分各厂机器人。">
                   <Input id="wecom-display-name" value={displayName} maxLength={120} disabled={!canManage || busy} autoComplete="off" placeholder="例如：汾池春酒厂过磅通知" onChange={(event) => { setDisplayName(event.target.value); setActionError(""); }} />
                 </Field>
-                <Field label="目标群 chatid" htmlFor="wecom-chat-id" required={enabled} hint="企业微信不向机器人返回群名称；可发送测试验证码，在企业微信中核对收到验证码的群。">
+                <Field label="目标群 chatid" htmlFor="wecom-chat-id" hint="可先留空并启用机器人，将机器人拉入目标群并 @机器人 后，从右侧「最近会话」填入真实 chatid；企业微信不返回群名称，可发送测试验证码核对。">
                   <Input id="wecom-chat-id" list="wecom-chat-hints" value={chatId} maxLength={200} disabled={!canManage || busy} autoComplete="off" spellCheck={false} placeholder="例如：wrOgQhDgAAxxxx" onChange={(event) => { setChatId(event.target.value); setActionError(""); setTestResult(null); }} />
                   <datalist id="wecom-chat-hints">
                     {config.chatHints.map((hint) => <option key={hint.chatId} value={hint.chatId} label={`${chatTypeLabel(hint.chatType)} ${hint.chatId}`} />)}

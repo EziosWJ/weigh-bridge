@@ -320,6 +320,7 @@ class RemoteSiteTests(unittest.TestCase):
 
         release, meta = worker.build_candidate(state)
         self.assertEqual((release / "bin" / "weighbridge-server").read_text(), "new server")
+        self.assertEqual((release / "bin" / "weighbridge-server").stat().st_mode & 0o777, 0o755)
         self.assertEqual((release / "bin" / "weighbridge-migrate").read_text(), "old migrate")
         self.assertTrue((release / "configs").is_symlink())
         self.assertEqual(
@@ -348,6 +349,7 @@ class RemoteSiteTests(unittest.TestCase):
         self.assertFalse((self.root / ".deployment" / "blocked.json").exists())
         history = (self.root / ".deployment" / "history.jsonl").read_text()
         self.assertIn('"status": "success"', history)
+        self.assertTrue(remote.wecom_key_present(self.root / "configs" / "config.yaml"))
 
     def test_snapshot_includes_database_configs_and_agent_ledger(self):
         worker = self.make_worker()
@@ -365,6 +367,8 @@ class RemoteSiteTests(unittest.TestCase):
     def test_noop_deploy_skips_backup_and_switch(self):
         (self.stage / "bin" / "weighbridge-server").unlink()
         self.cfg["sql"] = remote.sql_files(self.stage)
+        config = self.root / "configs" / "config.yaml"
+        config.write_text(config.read_text() + 'wecom:\n  secret_key: "dGVzdC10ZXN0LXRlc3QtdGVzdC10ZXN0LXRlc3QtdA=="\n')
         worker = self.make_worker()
         state = worker.check("check")
         worker.deploy_publish(state)
@@ -372,8 +376,44 @@ class RemoteSiteTests(unittest.TestCase):
         self.assertEqual((self.root / "current").resolve().name, "base")
         self.assertFalse((self.root / ".deployment" / "blocked.json").exists())
 
+    def test_deploy_proceeds_when_wecom_secret_key_is_missing(self):
+        (self.stage / "bin" / "weighbridge-server").unlink()
+        self.cfg["sql"] = remote.sql_files(self.stage)
+        worker = self.make_worker()
+        state = worker.check("check")
+        with mock.patch.object(worker, "verify_release", return_value=None):
+            worker.deploy_publish(state)
+        config = self.root / "configs" / "config.yaml"
+        self.assertTrue(remote.wecom_key_present(config))
+        self.assertTrue((self.root / "backups" / "rev2").is_dir())
+
 
 class RemoteLogicTests(unittest.TestCase):
+    def test_ensure_wecom_key_backfills_yaml_and_preserves_existing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.prod.yaml"
+            path.write_text("# comment\ndatabase:\n  url: postgres://local/wb\n", encoding="utf-8")
+            path.chmod(0o600)
+            self.assertTrue(remote.ensure_wecom_key(path))
+            text = path.read_text()
+            self.assertIn("wecom:\n  secret_key: \"", text)
+            self.assertIn("# comment", text)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            data = remote.parse_simple_yaml(text)
+            first = data["wecom"]["secret_key"]
+            self.assertEqual(len(__import__("base64").b64decode(first)), 32)
+            self.assertFalse(remote.ensure_wecom_key(path))
+            self.assertEqual(path.read_text(), text)
+
+    def test_ensure_wecom_key_handles_json_and_empty_existing_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.prod.yaml"
+            path.write_text('{"http": {"address": ":80"}, "wecom": {"secret_key": ""}}', encoding="utf-8")
+            self.assertTrue(remote.ensure_wecom_key(path))
+            data = __import__("json").loads(path.read_text())
+            self.assertEqual(len(__import__("base64").b64decode(data["wecom"]["secret_key"])), 32)
+            self.assertEqual(data["http"]["address"], ":80")
+
     def test_yaml_parser_handles_nested_scalars(self):
         parsed = remote.parse_simple_yaml(
             "http:\n  address: '0.0.0.0:18900'\n"
@@ -395,6 +435,20 @@ class RemoteLogicTests(unittest.TestCase):
         self.assertEqual(pending, {"schema": [3], "seed": []})
         with self.assertRaises(RuntimeError):
             remote.versions(files, {"schema": [1, 4], "seed": [1]})
+
+    def test_proc_exe_digest_falls_back_to_sudo_when_proc_is_restricted(self):
+        with mock.patch.object(remote, "digest", side_effect=PermissionError("denied")), mock.patch.object(
+            remote, "attempt", return_value=(0, "abc123  /proc/12/exe", "")
+        ) as run:
+            self.assertEqual(remote.proc_exe_digest("12"), "abc123")
+        run.assert_called_once_with("sudo", "-n", "sha256sum", "/proc/12/exe", timeout=30)
+
+    def test_proc_exe_digest_reraises_when_sudo_unavailable(self):
+        with mock.patch.object(remote, "digest", side_effect=PermissionError("denied")), mock.patch.object(
+            remote, "attempt", return_value=(1, "", "sudo: a password is required")
+        ):
+            with self.assertRaises(PermissionError):
+                remote.proc_exe_digest("12")
 
     def test_unit_binary_parses_current_symlink_paths(self):
         self.assertEqual(

@@ -77,7 +77,8 @@ task deploy:rollback SITE=<厂端> [VERSION=<release>]
 6. 需要迁移时先停止相关服务并等待数据库空闲，再备份数据库、`configs/`、`agent/agent.env`、Agent `state/`、旧二进制和 migrations。
 7. 数据库备份使用 `pg_dump -Fc`，并用 `pg_restore -l` 校验；需要还原演练时设置 `DEPLOY_VERIFY_RESTORE=true`。
 8. 有新迁移时执行 `weighbridge-migrate up --kind all`；随后创建 `releases/<部署ID>`，从当前 release 复用未变化文件，原子切换 `current` 链接。
-9. 启用并启动/重启相关服务，验证 `/health`、`/ready`、内嵌首页摘要、运行进程摘要和数据库版本。
+9. Server 部署若发现现场配置缺少 `wecom.secret_key`，会自动生成随机 32 字节密钥并写回 `config.<env>.yaml`；已有密钥、注释和其他配置保持不变。数据库中的企业微信机器人配置与目标群 chatid 随库保留，升级不会重置。
+10. 启用并启动/重启相关服务，验证 `/health`、`/ready`、内嵌首页摘要、运行进程摘要和数据库版本。
 10. 成功写入发布与备份记录；按 `DEPLOY_KEEP_RELEASES` 清理旧 release 和备份。
 
 没有二进制变化且没有待执行迁移时，命令报告已是当前版本并跳过上传、备份和重启。

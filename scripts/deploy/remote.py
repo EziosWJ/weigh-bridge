@@ -54,6 +54,18 @@ def digest(path):
         return h.hexdigest()
 
 
+def proc_exe_digest(pid):
+    path = Path("/proc") / str(pid) / "exe"
+    try:
+        return digest(path)
+    except OSError as exc:
+        # 受限 ptrace 环境中同级用户无法读取 /proc/<pid>/exe，退回受限 sudo。
+        rc, out, _ = attempt("sudo", "-n", "sha256sum", str(path), timeout=30)
+        if rc == 0 and out.strip():
+            return out.split()[0]
+        raise exc
+
+
 def sql_files(root):
     root = Path(root)
     return {
@@ -172,6 +184,100 @@ def load_yaml_file(path):
     except ValueError:
         pass
     return parse_simple_yaml(text)
+
+
+def config_document(path):
+    text = Path(path).read_text()
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = parse_simple_yaml(text)
+    if not isinstance(data, dict):
+        raise RuntimeError("配置文件格式无效：" + str(path))
+    return text, data
+
+
+def wecom_key_present(path):
+    if not Path(path).is_file():
+        return False
+    _, data = config_document(path)
+    section = data.get("wecom")
+    if section is None:
+        return False
+    if not isinstance(section, dict):
+        raise RuntimeError("配置文件 wecom 段格式无效：" + str(path))
+    return bool(str(section.get("secret_key") or "").strip())
+
+
+def ensure_wecom_key(path):
+    path = Path(path)
+    text, data = config_document(path)
+    section = data.get("wecom")
+    if section is not None and not isinstance(section, dict):
+        raise RuntimeError("配置文件 wecom 段格式无效：" + str(path))
+    if isinstance(section, dict) and str(section.get("secret_key") or "").strip():
+        return False
+    key = base64.b64encode(os.urandom(32)).decode("ascii")
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        raw = None
+    if isinstance(raw, dict):
+        section = raw.get("wecom")
+        if section is None:
+            section = {}
+        section["secret_key"] = key
+        raw["wecom"] = section
+        updated = json.dumps(raw, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = text.splitlines(keepends=True)
+        header = None
+        for index, line in enumerate(lines):
+            if re.match(r"^wecom\s*:", line):
+                if not re.match(r"^wecom\s*:\s*(?:#.*)?$", line.rstrip("\r\n")):
+                    raise RuntimeError("无法自动补充 wecom.secret_key，请手工维护：" + str(path))
+                header = index
+                break
+        if header is not None:
+            if not lines[header].endswith("\n"):
+                lines[header] += "\n"
+            replaced = False
+            for index in range(header + 1, len(lines)):
+                line = lines[index]
+                if line.strip() and not line[0].isspace() and not line.lstrip().startswith("#"):
+                    break
+                match = re.match(r"^(\s+)secret_key\s*:.*$", line.rstrip("\n"))
+                if match:
+                    lines[index] = match.group(1) + 'secret_key: "' + key + '"\n'
+                    replaced = True
+                    break
+            if not replaced:
+                lines.insert(header + 1, '  secret_key: "' + key + '"\n')
+            updated = "".join(lines)
+        else:
+            prefix = text
+            if prefix and not prefix.endswith("\n"):
+                prefix += "\n"
+            if prefix.strip():
+                prefix += "\n"
+            updated = prefix + 'wecom:\n  secret_key: "' + key + '"\n'
+    stat = path.stat()
+    tmp = path.with_name(path.name + ".tmp-" + str(os.getpid()))
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.st_mode & 0o777)
+        with os.fdopen(fd, "w") as stream:
+            stream.write(updated)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(tmp, stat.st_mode & 0o777)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    return True
 
 
 def deep_merge(base, override):
@@ -798,10 +904,7 @@ class Deploy:
             business = info[BUSINESS]
             if business["exists"] and business["active"] == "active" and business["pid"] not in ("", "0"):
                 try:
-                    running = (
-                        digest(Path("/proc") / business["pid"] / "exe")
-                        == server_digest
-                    )
+                    running = proc_exe_digest(business["pid"]) == server_digest
                 except OSError:
                     running = False
 
@@ -1052,7 +1155,7 @@ class Deploy:
                 require(src.name in PROGRAMS, "未知程序：" + src.name)
                 dst = bin_dir / src.name
                 shutil.copy2(src, dst)
-                dst.chmod(0o700)
+                dst.chmod(0o755)
         if self.has_server and self.manages_server_component:
             stage_migrations = self.stage / "migrations"
             require(stage_migrations.is_dir(), "缺少 migrations 上传")
@@ -1145,7 +1248,7 @@ class Deploy:
             expected = meta.get("binaries", {}).get("weighbridge-server")
             if expected:
                 require(
-                    digest(Path("/proc") / pid / "exe") == expected,
+                    proc_exe_digest(pid) == expected,
                     "运行中的业务程序与发布文件不一致",
                 )
         for unit in units:
@@ -1164,6 +1267,34 @@ class Deploy:
             if binary in changed_bins:
                 units.append(unit)
         return units
+
+    def server_config_files(self):
+        configs = self.root / "configs"
+        env_name = self.app_env or "prod"
+        return configs / "config.yaml", configs / ("config." + env_name + ".yaml")
+
+    def wecom_key_configured(self):
+        if not self.has_server:
+            return True
+        base, env_file = self.server_config_files()
+        for path in (base, env_file):
+            if wecom_key_present(path):
+                return True
+        return False
+
+    def ensure_wecom_secret_key(self):
+        if not self.has_server or not self.manages_server_component:
+            return False
+        base, env_file = self.server_config_files()
+        for path in (base, env_file):
+            if wecom_key_present(path):
+                return False
+        target = env_file if env_file.is_file() else base
+        require(target.is_file(), "缺少配置文件，无法生成 wecom.secret_key：" + str(target))
+        changed = ensure_wecom_key(target)
+        if changed:
+            print("已生成企业微信加密密钥 wecom.secret_key（保留原有配置）")
+        return changed
 
     def deploy_publish(self, before):
         c = self.c
@@ -1198,7 +1329,10 @@ class Deploy:
         migrations_changed = (
             has_server and self.manages_server_component and new_sql != old_sql
         )
-        if not changed_bins and not migration and not migrations_changed:
+        needs_wecom_key = (
+            has_server and self.manages_server_component and not self.wecom_key_configured()
+        )
+        if not changed_bins and not migration and not migrations_changed and not needs_wecom_key:
             self.phase("noop")
             print("线上程序一致，无待执行迁移，跳过部署")
             self.record_history("deploy", "noop", before=before)
@@ -1226,6 +1360,8 @@ class Deploy:
         units = list(self.managed_units)
         require(units, "没有可管理服务")
         affected = self.affected_units(before, changed_bins)
+        if needs_wecom_key:
+            affected = list(dict.fromkeys(affected + [BUSINESS]))
         if migration:
             affected = list(units)
 
@@ -1250,6 +1386,8 @@ class Deploy:
                 stopped = True
                 self.wait_idle()
             self.snapshot(before)
+            if has_server and self.manages_server_component:
+                self.ensure_wecom_secret_key()
             if migration and str(c.get("VERIFY_RESTORE") or "").lower() in ("1", "true", "yes"):
                 self.verify_restore(before)
             if migration and self.db is not None:
