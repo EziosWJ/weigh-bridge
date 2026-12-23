@@ -252,6 +252,9 @@ func (s *Service) View(ctx context.Context) (BotConfigView, error) {
 		DisplayName:        cfg.DisplayName,
 		WeightNotifyFormat: normalizeWeightFormat(cfg.WeightNotifyFormat),
 		TextTemplate:       normalizeTextTemplate(cfg.TextTemplate),
+		TextCustomTemplate: cfg.TextCustomTemplate,
+		TextCustomDefault:  DefaultCustomTextTemplate,
+		TextPlaceholders:   WeightTextPlaceholders(),
 		PhotoMode:          photoMode,
 		PhotoCameraIDs:     photoIDs,
 		PhotoCameras:       photoCameras,
@@ -325,6 +328,13 @@ func (s *Service) SaveConfig(ctx context.Context, in BotConfigInput, e audit.Eve
 	if templateErr != nil {
 		return BotConfigView{}, templateErr
 	}
+	textCustomTemplate, customErr := normalizeCustomTextTemplateSource(in.TextCustomTemplate)
+	if customErr != nil {
+		return BotConfigView{}, customErr
+	}
+	if _, planErr := compileWeightTextPlan(textTemplate, textCustomTemplate); planErr != nil {
+		return BotConfigView{}, planErr
+	}
 	photoMode, photoIDs, photoErr := s.normalizePhotoSelection(ctx, in.PhotoMode, in.PhotoCameraIDs)
 	if photoErr != nil {
 		return BotConfigView{}, photoErr
@@ -380,13 +390,16 @@ func (s *Service) SaveConfig(ctx context.Context, in BotConfigInput, e audit.Eve
 		" weightFormat=" + weightFormat + " textTemplate=" + textTemplate +
 		" photoMode=" + photoMode + " photoCameras=" + strconv.Itoa(len(photoIDs)) +
 		" secretAction=" + action
+	if textTemplate == TextTemplateCustom {
+		summary += " customLen=" + strconv.Itoa(utf8.RuneCountInString(textCustomTemplate))
+	}
 	if secretChanged {
 		summary += " secretChanged=true"
 	}
 	e.Summary = summary
 
 	now := s.now().UTC()
-	if _, err := s.repo.UpdateConfig(ctx, in.Version, in.Enabled, botID, ciphertext, chatID, displayName, weightFormat, textTemplate, photoMode, photoIDs, now, e); err != nil {
+	if _, err := s.repo.UpdateConfig(ctx, in.Version, in.Enabled, botID, ciphertext, chatID, displayName, weightFormat, textTemplate, textCustomTemplate, photoMode, photoIDs, now, e); err != nil {
 		return BotConfigView{}, err
 	}
 	s.mu.Lock()
@@ -541,7 +554,11 @@ func (s *Service) Preview(ctx context.Context, in PreviewInput) (PreviewResult, 
 	card := previewWeighCard(stage)
 	result := PreviewResult{Format: format, Stage: stage, TextTemplate: template}
 	if format == WeightFormatText {
-		result.Text = formatWeightText(card, template)
+		plan, planErr := compileWeightTextPlan(template, in.TextCustomTemplate)
+		if planErr != nil {
+			return PreviewResult{}, planErr
+		}
+		result.Text = plan.Render(card)
 		return result, nil
 	}
 	renderer := s.renderWeightCard

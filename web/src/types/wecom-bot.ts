@@ -5,6 +5,7 @@ export const wecomTextTemplateOptions = [
   { value: "simple-material", label: "简洁版 + 物料" },
   { value: "simple-material-party", label: "简洁版 + 物料 + 往来方" },
   { value: "detailed", label: "详细版" },
+  { value: "custom", label: "自定义" },
 ] as const;
 
 export type WecomTextTemplate = (typeof wecomTextTemplateOptions)[number]["value"];
@@ -51,6 +52,12 @@ export interface WecomConnectionStatus {
   lastConnectedAt?: string | null;
 }
 
+export interface WecomTextPlaceholder {
+  key: string;
+  label: string;
+  sample: string;
+}
+
 export interface WecomBotConfig {
   enabled: boolean;
   botId: string;
@@ -60,6 +67,9 @@ export interface WecomBotConfig {
   displayName: string;
   weightNotifyFormat: WecomWeightNotifyFormat;
   textTemplate: WecomTextTemplate;
+  textCustomTemplate: string;
+  textCustomDefault: string;
+  textPlaceholders: WecomTextPlaceholder[];
   photoMode: WecomPhotoMode;
   photoCameraIds: number[];
   photoCameras: WecomPhotoCamera[];
@@ -80,6 +90,7 @@ export interface WecomBotInput {
   displayName: string;
   weightNotifyFormat: WecomWeightNotifyFormat;
   textTemplate: WecomTextTemplate;
+  textCustomTemplate: string;
   photoMode: WecomPhotoMode;
   photoCameraIds: number[];
   version: number;
@@ -89,6 +100,7 @@ export interface WecomPreviewInput {
   stage: WecomPreviewStage;
   format: WecomWeightNotifyFormat;
   textTemplate: WecomTextTemplate;
+  textCustomTemplate: string;
 }
 
 export interface WecomPreviewResult {

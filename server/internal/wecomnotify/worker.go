@@ -170,6 +170,17 @@ func (w *Worker) ProcessOnce(ctx context.Context) (int, error) {
 	if sender == nil || botID == "" || botID != cfg.BotID || !sender.Connected() {
 		return 0, nil
 	}
+	textFormat := normalizeWeightFormat(cfg.WeightNotifyFormat) == WeightFormatText
+	var plan weightTextPlan
+	if textFormat {
+		compiled, planErr := compileWeightTextPlan(cfg.TextTemplate, cfg.TextCustomTemplate)
+		if planErr != nil {
+			w.cfg.Logger.Warn("企业微信文字模板无效，回退详细版", "err", planErr)
+			plan = weightTextPlan{preset: TextTemplateDetailed}
+		} else {
+			plan = compiled
+		}
+	}
 	now := w.cfg.Now().UTC()
 	events, err := w.store.ClaimEvents(ctx, w.cfg.WorkerID, now, w.cfg.Lease, w.cfg.BatchSize)
 	if err != nil {
@@ -179,12 +190,12 @@ func (w *Worker) ProcessOnce(ctx context.Context) (int, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		w.processEvent(ctx, cfg, botID, sender, event)
+		w.processEvent(ctx, cfg, plan, textFormat, botID, sender, event)
 	}
 	return len(events), nil
 }
 
-func (w *Worker) processEvent(ctx context.Context, cfg BotConfig, botID string, sender Sender, event Event) {
+func (w *Worker) processEvent(ctx context.Context, cfg BotConfig, plan weightTextPlan, textFormat bool, botID string, sender Sender, event Event) {
 	media, err := w.store.LoadMedia(ctx, event.ID)
 	if err != nil {
 		w.releaseTemporary(ctx, event, fmt.Errorf("读取媒体失败: %w", err))
@@ -197,7 +208,6 @@ func (w *Worker) processEvent(ctx context.Context, cfg BotConfig, botID string, 
 
 	var fact Fact
 	factParsed := false
-	textFormat := normalizeWeightFormat(cfg.WeightNotifyFormat) == WeightFormatText
 	for index := range media {
 		item := &media[index]
 		if item.SentAt != nil {
@@ -220,7 +230,7 @@ func (w *Worker) processEvent(ctx context.Context, cfg BotConfig, botID string, 
 			}
 			if fact.WeighCard != nil {
 				if !w.locallySent(item.ID) {
-					if err := sender.SendText(ctx, cfg.ChatID, formatWeightText(fact.WeighCard, cfg.TextTemplate)); err != nil {
+					if err := sender.SendText(ctx, cfg.ChatID, plan.Render(fact.WeighCard)); err != nil {
 						w.saveMediaError(ctx, item.ID, "发送文字失败: "+err.Error())
 						w.releaseTemporary(ctx, event, fmt.Errorf("发送文字失败: %w", err))
 						return

@@ -24,7 +24,7 @@ func NewRepository(db *gorm.DB) *Repository {
 func (r *Repository) DB() *gorm.DB { return r.db }
 
 const configColumns = `id, (enabled = 1) AS enabled, bot_id, secret_ciphertext, chat_id,
-	display_name, weight_notify_format, text_template, photo_mode, photo_camera_ids::text AS photo_camera_ids,
+	display_name, weight_notify_format, text_template, text_template_custom, photo_mode, photo_camera_ids::text AS photo_camera_ids,
 	version, last_error, last_error_at, last_connected_at, update_time`
 
 func (r *Repository) LoadConfig(ctx context.Context) (BotConfig, error) {
@@ -42,7 +42,7 @@ func (r *Repository) LoadConfig(ctx context.Context) (BotConfig, error) {
 // UpdateConfig saves the singleton configuration with optimistic locking and
 // writes the audit record in the same transaction. The audit event never
 // contains the Secret plaintext or ciphertext.
-func (r *Repository) UpdateConfig(ctx context.Context, expectedVersion int64, enabled bool, botID, ciphertext, chatID, displayName, weightFormat, textTemplate, photoMode string, photoCameraIDs []int64, at time.Time, e audit.Event) (BotConfig, error) {
+func (r *Repository) UpdateConfig(ctx context.Context, expectedVersion int64, enabled bool, botID, ciphertext, chatID, displayName, weightFormat, textTemplate, textCustomTemplate, photoMode string, photoCameraIDs []int64, at time.Time, e audit.Event) (BotConfig, error) {
 	photoIDsJSON, err := json.Marshal(append([]int64{}, photoCameraIDs...))
 	if err != nil {
 		return BotConfig{}, err
@@ -66,9 +66,9 @@ func (r *Repository) UpdateConfig(ctx context.Context, expectedVersion int64, en
 		nextVersion := current.Version + 1
 		if err := tx.Exec(`UPDATE wb_wecom_bot_config
 			SET enabled = ?, bot_id = ?, secret_ciphertext = ?, chat_id = ?, display_name = ?,
-			    weight_notify_format = ?, text_template = ?, photo_mode = ?, photo_camera_ids = ?::jsonb,
+			    weight_notify_format = ?, text_template = ?, text_template_custom = ?, photo_mode = ?, photo_camera_ids = ?::jsonb,
 			    version = ?, last_error = '', last_error_at = NULL, update_time = ?
-			WHERE id = 1`, enabledFlag, botID, ciphertext, chatID, displayName, weightFormat, textTemplate, photoMode, string(photoIDsJSON), nextVersion, at).Error; err != nil {
+			WHERE id = 1`, enabledFlag, botID, ciphertext, chatID, displayName, weightFormat, textTemplate, textCustomTemplate, photoMode, string(photoIDsJSON), nextVersion, at).Error; err != nil {
 			return err
 		}
 		updated = current
@@ -79,6 +79,7 @@ func (r *Repository) UpdateConfig(ctx context.Context, expectedVersion int64, en
 		updated.DisplayName = displayName
 		updated.WeightNotifyFormat = weightFormat
 		updated.TextTemplate = textTemplate
+		updated.TextCustomTemplate = textCustomTemplate
 		updated.PhotoMode = photoMode
 		updated.PhotoCameraIDs = append(CameraIDList(nil), photoCameraIDs...)
 		updated.Version = nextVersion

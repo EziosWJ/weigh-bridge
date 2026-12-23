@@ -689,6 +689,50 @@ func TestToAgentWeightCardCopiesDeductionFields(t *testing.T) {
 	}
 }
 
+func TestWorkerTextFormatSendsCustomTemplateAndFallsBackOnInvalidStoredTemplate(t *testing.T) {
+	cfg := readyConfig()
+	cfg.WeightNotifyFormat = WeightFormatText
+	cfg.TextTemplate = TextTemplateCustom
+	cfg.TextCustomTemplate = "【{{stage}}】{{plate}}\n净重：{{net}}\n{{stageWeightLabel}}：{{stageWeight}}"
+	event, _ := eventWithMedia(1, EventSecondWeigh, MediaWeightCard, 0, nil)
+	store := newFakeWorkerStore(cfg, event)
+	store.media[1] = []Media{
+		{ID: 11, EventID: 1, Position: 0, Kind: MediaWeightCard},
+		{ID: 12, EventID: 1, Position: 1, Kind: MediaTicket},
+	}
+	sender := &fakeSender{connected: true}
+	worker := testWorker(t, store, sender, nil, nil)
+	if processed, err := worker.ProcessOnce(context.Background()); err != nil || processed != 1 {
+		t.Fatalf("processed=%d err=%v", processed, err)
+	}
+	if len(sender.texts) != 1 || sender.texts[0] != "【回磅】晋A12345  \n净重：18.5 吨  \n皮重：12.5 吨" {
+		t.Fatalf("custom texts = %#v", sender.texts)
+	}
+	if len(sender.sends) != 1 {
+		t.Fatalf("ticket send count = %d", len(sender.sends))
+	}
+
+	brokenCfg := readyConfig()
+	brokenCfg.WeightNotifyFormat = WeightFormatText
+	brokenCfg.TextTemplate = TextTemplateCustom
+	brokenCfg.TextCustomTemplate = "{{removedPlaceholder}}"
+	brokenEvent, _ := eventWithMedia(2, EventSecondWeigh, MediaWeightCard, 0, nil)
+	brokenStore := newFakeWorkerStore(brokenCfg, brokenEvent)
+	brokenStore.media[2] = []Media{
+		{ID: 21, EventID: 2, Position: 0, Kind: MediaWeightCard},
+		{ID: 22, EventID: 2, Position: 1, Kind: MediaTicket},
+	}
+	brokenSender := &fakeSender{connected: true}
+	brokenWorker := testWorker(t, brokenStore, brokenSender, nil, nil)
+	if processed, err := brokenWorker.ProcessOnce(context.Background()); err != nil || processed != 1 {
+		t.Fatalf("broken processed=%d err=%v", processed, err)
+	}
+	if len(brokenSender.texts) != 1 || !strings.Contains(brokenSender.texts[0], "【回磅完成】晋A12345") ||
+		!strings.Contains(brokenSender.texts[0], "净重：18.5 吨") {
+		t.Fatalf("fallback texts = %#v", brokenSender.texts)
+	}
+}
+
 func TestWorkerTextFormatSendsTextThenPhotosAndTicket(t *testing.T) {
 	cfg := readyConfig()
 	cfg.WeightNotifyFormat = WeightFormatText

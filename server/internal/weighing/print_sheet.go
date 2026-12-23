@@ -4,7 +4,31 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/EziosWJ/weighbridge/server/internal/sysconfig"
 )
+
+func printSheetTitle(title string) string {
+	if strings.TrimSpace(title) == "" {
+		return sysconfig.DefaultTicketTitle
+	}
+	return title
+}
+
+// ticketRecordTime formats the confirmed time of the selected basis record;
+// manual supplement tickets use the original captured weighing time.
+func ticketRecordTime(ticket TicketView, recordID int64) string {
+	for _, record := range ticket.Basis {
+		if record.ID == recordID && !record.ConfirmedAt.IsZero() {
+			at := record.ConfirmedAt
+			if ticket.EntryType == "manual_supplement" {
+				at = record.CapturedAt
+			}
+			return at.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02 15:04:05")
+		}
+	}
+	return ""
+}
 
 // PrintSheet is the compact paper view shared by Web and Agent. Layers describe
 // carbonless paper, never the number of print jobs or printer copies.
@@ -27,26 +51,12 @@ type PrintField struct {
 }
 
 func compactPrintSheet(ticket TicketView, title string) *PrintSheet {
-	if strings.TrimSpace(title) == "" {
-		title = "酒厂过磅单"
-	}
+	title = printSheetTitle(title)
 	field := func(label, value string) PrintField {
 		if strings.TrimSpace(value) == "" {
 			value = "—"
 		}
 		return PrintField{Label: label, Value: value}
-	}
-	confirmedAt := func(id int64) string {
-		for _, record := range ticket.Basis {
-			if record.ID == id && !record.ConfirmedAt.IsZero() {
-				at := record.ConfirmedAt
-				if ticket.EntryType == "manual_supplement" {
-					at = record.CapturedAt
-				}
-				return at.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02 15:04:05")
-			}
-		}
-		return ""
 	}
 	partyLabel, direction := "供货方", "入厂卸货"
 	if ticket.Business.Direction == "outbound" {
@@ -87,7 +97,7 @@ func compactPrintSheet(ticket TicketView, title string) *PrintSheet {
 			{field("车牌", ticket.Business.Plate), field("业务", direction)},
 			{field(partyLabel, ticket.Business.PartyName), field("物料", material)},
 			{field("毛重（吨）", ticket.FinalGross.String()), field("皮重（吨）", ticket.FinalTare.String()), netField},
-			{field("首次称重", confirmedAt(ticket.FirstRecordID)), field("二次称重", confirmedAt(ticket.SecondRecordID))},
+			{field("首次称重", ticketRecordTime(ticket, ticket.FirstRecordID)), field("二次称重", ticketRecordTime(ticket, ticket.SecondRecordID))},
 			{field("操作员", ticket.IssuerName), field("司机签字", "________________")},
 		},
 	}

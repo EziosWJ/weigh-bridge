@@ -29,6 +29,7 @@ func RegisterRoutes(router gin.IRouter, h *Handler) {
 	router.POST("/wecom-bot/test", manage, h.test)
 	router.POST("/wecom-bot/reconnect", manage, h.reconnect)
 	router.GET("/wecom-bot/preview", view, h.preview)
+	router.POST("/wecom-bot/preview", view, h.previewBody)
 }
 
 func (h *Handler) view(c *gin.Context) {
@@ -74,13 +75,29 @@ func (h *Handler) test(c *gin.Context) {
 }
 
 func (h *Handler) preview(c *gin.Context) {
+	h.previewWithInput(c, PreviewInput{
+		Stage:              c.Query("stage"),
+		Format:             c.Query("format"),
+		TextTemplate:       c.Query("textTemplate"),
+		TextCustomTemplate: c.Query("textCustomTemplate"),
+	})
+}
+
+func (h *Handler) previewBody(c *gin.Context) {
+	var input PreviewInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeResult(c, nil, ErrInvalid)
+		return
+	}
+	h.previewWithInput(c, input)
+}
+
+func (h *Handler) previewWithInput(c *gin.Context, input PreviewInput) {
 	if h.service == nil {
 		writeResult(c, nil, ErrUnavailable)
 		return
 	}
-	value, err := h.service.Preview(c.Request.Context(), PreviewInput{
-		Stage: c.Query("stage"), Format: c.Query("format"), TextTemplate: c.Query("textTemplate"),
-	})
+	value, err := h.service.Preview(c.Request.Context(), input)
 	if err != nil && !isBusinessError(err) {
 		slog.Default().Warn("企业微信机器人效果预览生成失败", "err", err)
 		platformhttp.WriteError(c, 500, 500, "效果预览生成失败", nil)

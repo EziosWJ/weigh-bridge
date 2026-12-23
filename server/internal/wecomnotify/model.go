@@ -29,6 +29,7 @@ const (
 	TextTemplateSimple              = "simple"
 	TextTemplateSimpleMaterial      = "simple-material"
 	TextTemplateSimpleMaterialParty = "simple-material-party"
+	TextTemplateCustom              = "custom"
 )
 
 var (
@@ -62,28 +63,35 @@ type PrintField struct {
 // notification card, not a print sheet: the renderer owns its visual layout,
 // while the business transaction owns these business facts.
 type WeighCard struct {
-	StageCode        string `json:"stageCode"` // first | second
-	Stage            string `json:"stage"`     // 首磅 | 回磅
-	Business         string `json:"business"`  // 入厂卸货 | 出厂装货
-	Plate            string `json:"plate"`
-	Material         string `json:"material"`
-	MaterialName     string `json:"materialName"` // base material name for concise text notifications
-	PartyLabel       string `json:"partyLabel"`   // 供货方 | 收货方
-	PartyName        string `json:"partyName"`
-	DocLabel         string `json:"docLabel"` // 任务单号 | 磅单号
-	DocNo            string `json:"docNo"`
-	WeightLabel      string `json:"weightLabel"`                // 毛重 | 皮重 | 净重
-	Reading          string `json:"reading"`                    // tonnes, the focal primary weight value
-	StageWeightLabel string `json:"stageWeightLabel,omitempty"` // actual stage reading label: 毛重 | 皮重
-	StageWeight      string `json:"stageWeight,omitempty"`      // actual stage scale reading (for return: second weigh weight)
-	Gross            string `json:"gross"`
-	Tare             string `json:"tare"`
-	AdjustmentLabel  string `json:"adjustmentLabel,omitempty"`  // 扣减 | 调增
-	Adjustment       string `json:"adjustment,omitempty"`       // absolute tonnes subtracted/added after tare
-	AdjustmentDetail string `json:"adjustmentDetail,omitempty"` // e.g. 水分 0.15 吨、杂质 0.09 吨
-	Net              string `json:"net"`
-	CapturedAt       string `json:"capturedAt"`
-	SourceLabel      string `json:"sourceLabel"` // 系统采集数据 | 人工回录
+	StageCode           string `json:"stageCode"` // first | second
+	Stage               string `json:"stage"`     // 首磅 | 回磅
+	Business            string `json:"business"`  // 入厂卸货 | 出厂装货
+	Plate               string `json:"plate"`
+	Material            string `json:"material"`
+	MaterialName        string `json:"materialName"` // base material name for concise text notifications
+	PartyLabel          string `json:"partyLabel"`   // 供货方 | 收货方
+	PartyName           string `json:"partyName"`
+	DocLabel            string `json:"docLabel"` // 任务单号 | 磅单号
+	DocNo               string `json:"docNo"`
+	WeightLabel         string `json:"weightLabel"`                // 毛重 | 皮重 | 净重
+	Reading             string `json:"reading"`                    // tonnes, the focal primary weight value
+	StageWeightLabel    string `json:"stageWeightLabel,omitempty"` // actual stage reading label: 毛重 | 皮重
+	StageWeight         string `json:"stageWeight,omitempty"`      // actual stage scale reading (for return: second weigh weight)
+	Gross               string `json:"gross"`
+	Tare                string `json:"tare"`
+	AdjustmentLabel     string `json:"adjustmentLabel,omitempty"`  // 扣减 | 调增
+	Adjustment          string `json:"adjustment,omitempty"`       // absolute tonnes subtracted/added after tare
+	AdjustmentDetail    string `json:"adjustmentDetail,omitempty"` // e.g. 水分 0.15 吨、杂质 0.09 吨
+	Net                 string `json:"net"`
+	NetBeforeAdjustment string `json:"netBeforeAdjustment,omitempty"`
+	CapturedAt          string `json:"capturedAt"`
+	SourceLabel         string `json:"sourceLabel"` // 系统采集数据 | 人工回录
+	TaskNo              string `json:"taskNo,omitempty"`
+	TicketNo            string `json:"ticketNo,omitempty"`
+	Title               string `json:"title,omitempty"`
+	Operator            string `json:"operator,omitempty"`
+	FirstWeighedAt      string `json:"firstWeighedAt,omitempty"`
+	SecondWeighedAt     string `json:"secondWeighedAt,omitempty"`
 }
 
 // Fact is the immutable snapshot captured in the business transaction. V2
@@ -107,6 +115,7 @@ type BotConfig struct {
 	DisplayName        string       `gorm:"column:display_name"`
 	WeightNotifyFormat string       `gorm:"column:weight_notify_format"`
 	TextTemplate       string       `gorm:"column:text_template"`
+	TextCustomTemplate string       `gorm:"column:text_template_custom"`
 	PhotoMode          string       `gorm:"column:photo_mode"`
 	PhotoCameraIDs     CameraIDList `gorm:"column:photo_camera_ids"`
 	Version            int64        `gorm:"column:version"`
@@ -203,23 +212,26 @@ type ConnectionStatus struct {
 // BotConfigView is the admin-facing configuration read model. Secret is never
 // returned in plaintext or ciphertext.
 type BotConfigView struct {
-	Enabled            bool             `json:"enabled"`
-	BotID              string           `json:"botId"`
-	SecretConfigured   bool             `json:"secretConfigured"`
-	SecretMasked       string           `json:"secretMasked"`
-	ChatID             string           `json:"chatId"`
-	DisplayName        string           `json:"displayName"`
-	WeightNotifyFormat string           `json:"weightNotifyFormat"`
-	TextTemplate       string           `json:"textTemplate"`
-	PhotoMode          string           `json:"photoMode"`
-	PhotoCameraIDs     []int64          `json:"photoCameraIds"`
-	PhotoCameras       []PhotoCamera    `json:"photoCameras"`
-	Version            int64            `json:"version"`
-	KeyConfigured      bool             `json:"keyConfigured"`
-	Connection         ConnectionStatus `json:"connection"`
-	ChatHints          []ChatHint       `json:"chatHints"`
-	Queue              QueueStats       `json:"queue"`
-	UpdateTime         *time.Time       `json:"updateTime"`
+	Enabled            bool              `json:"enabled"`
+	BotID              string            `json:"botId"`
+	SecretConfigured   bool              `json:"secretConfigured"`
+	SecretMasked       string            `json:"secretMasked"`
+	ChatID             string            `json:"chatId"`
+	DisplayName        string            `json:"displayName"`
+	WeightNotifyFormat string            `json:"weightNotifyFormat"`
+	TextTemplate       string            `json:"textTemplate"`
+	TextCustomTemplate string            `json:"textCustomTemplate"`
+	TextCustomDefault  string            `json:"textCustomDefault"`
+	TextPlaceholders   []TextPlaceholder `json:"textPlaceholders"`
+	PhotoMode          string            `json:"photoMode"`
+	PhotoCameraIDs     []int64           `json:"photoCameraIds"`
+	PhotoCameras       []PhotoCamera     `json:"photoCameras"`
+	Version            int64             `json:"version"`
+	KeyConfigured      bool              `json:"keyConfigured"`
+	Connection         ConnectionStatus  `json:"connection"`
+	ChatHints          []ChatHint        `json:"chatHints"`
+	Queue              QueueStats        `json:"queue"`
+	UpdateTime         *time.Time        `json:"updateTime"`
 }
 
 // BotConfigInput is the admin save payload. SecretAction is keep, set or clear.
@@ -232,6 +244,7 @@ type BotConfigInput struct {
 	DisplayName        string  `json:"displayName"`
 	WeightNotifyFormat string  `json:"weightNotifyFormat"`
 	TextTemplate       string  `json:"textTemplate"`
+	TextCustomTemplate string  `json:"textCustomTemplate"`
 	PhotoMode          string  `json:"photoMode"`
 	PhotoCameraIDs     []int64 `json:"photoCameraIds"`
 	Version            int64   `json:"version"`
@@ -306,9 +319,10 @@ func validMediaSequence(eventType string, media []Media) bool {
 
 // PreviewInput selects a sample notification rendering for the configuration page.
 type PreviewInput struct {
-	Stage        string `json:"stage"`
-	Format       string `json:"format"`
-	TextTemplate string `json:"textTemplate"`
+	Stage              string `json:"stage"`
+	Format             string `json:"format"`
+	TextTemplate       string `json:"textTemplate"`
+	TextCustomTemplate string `json:"textCustomTemplate"`
 }
 
 // PreviewResult is either a Markdown text sample or a base64 data URL image.

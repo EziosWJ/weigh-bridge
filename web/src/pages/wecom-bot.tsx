@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, RefreshCw } from "lucide-react";
 import { wecomBotApi } from "@/api/wecom-bot";
 import { weighingApi } from "@/api/weighing";
@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage } from "@/lib/api-error";
 import { formatDateTime } from "@/lib/datetime";
 import {
@@ -48,6 +49,9 @@ function normalizeConfig(next: WecomBotConfig): WecomBotConfig {
   return {
     ...next,
     textTemplate: isWecomTextTemplate(next.textTemplate) ? next.textTemplate : "detailed",
+    textCustomTemplate: typeof next.textCustomTemplate === "string" ? next.textCustomTemplate : "",
+    textCustomDefault: typeof next.textCustomDefault === "string" ? next.textCustomDefault : "",
+    textPlaceholders: Array.isArray(next.textPlaceholders) ? next.textPlaceholders : [],
     photoCameraIds: Array.isArray(next.photoCameraIds) ? next.photoCameraIds : [],
     photoCameras: Array.isArray(next.photoCameras) ? next.photoCameras : [],
     chatHints: Array.isArray(next.chatHints) ? next.chatHints : [],
@@ -82,6 +86,8 @@ export function WeComBotPage() {
   const [displayName, setDisplayName] = useState("");
   const [weightNotifyFormat, setWeightNotifyFormat] = useState<WecomWeightNotifyFormat>("image");
   const [textTemplate, setTextTemplate] = useState<WecomTextTemplate>("detailed");
+  const [textCustomTemplate, setTextCustomTemplate] = useState("");
+  const customTemplateRef = useRef<HTMLTextAreaElement | null>(null);
   const [previewStage, setPreviewStage] = useState<WecomPreviewStage>("second");
   const [preview, setPreview] = useState<WecomPreviewResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -106,6 +112,7 @@ export function WeComBotPage() {
     setDisplayName(normalized.displayName);
     setWeightNotifyFormat(normalized.weightNotifyFormat === "text" ? "text" : "image");
     setTextTemplate(normalized.textTemplate);
+    setTextCustomTemplate(normalized.textCustomTemplate);
     setPhotoMode(normalized.photoMode === "selected" ? "selected" : normalized.photoMode === "none" ? "none" : "all");
     setPhotoCameraIds([...normalized.photoCameraIds]);
     setSecret("");
@@ -118,6 +125,9 @@ export function WeComBotPage() {
       secretConfigured: next.secretConfigured,
       secretMasked: next.secretMasked,
       textTemplate: next.textTemplate,
+      textCustomTemplate: next.textCustomTemplate,
+      textCustomDefault: next.textCustomDefault,
+      textPlaceholders: next.textPlaceholders,
       keyConfigured: next.keyConfigured,
       connection: next.connection,
       queue: next.queue,
@@ -161,18 +171,55 @@ export function WeComBotPage() {
   useEffect(() => {
     if (!canView) return;
     const controller = new AbortController();
-    setPreviewLoading(true);
-    setPreviewError("");
-    void wecomBotApi.preview({ stage: previewStage, format: weightNotifyFormat, textTemplate }, controller.signal)
-      .then((next) => { if (!controller.signal.aborted) setPreview(next); })
-      .catch((failure) => {
-        if (controller.signal.aborted) return;
-        setPreview(null);
-        setPreviewError(getErrorMessage(failure, "效果预览加载失败"));
-      })
-      .finally(() => { if (!controller.signal.aborted) setPreviewLoading(false); });
-    return () => controller.abort();
-  }, [canView, previewStage, weightNotifyFormat, textTemplate]);
+    const debounced = weightNotifyFormat === "text" && textTemplate === "custom";
+    const requestPreview = () => {
+      setPreviewLoading(true);
+      setPreviewError("");
+      void wecomBotApi.preview({
+        stage: previewStage,
+        format: weightNotifyFormat,
+        textTemplate,
+        textCustomTemplate: debounced ? textCustomTemplate : "",
+      }, controller.signal)
+        .then((next) => { if (!controller.signal.aborted) setPreview(next); })
+        .catch((failure) => {
+          if (controller.signal.aborted) return;
+          setPreview(null);
+          setPreviewError(getErrorMessage(failure, "效果预览加载失败"));
+        })
+        .finally(() => { if (!controller.signal.aborted) setPreviewLoading(false); });
+    };
+    if (!debounced) {
+      requestPreview();
+      return () => controller.abort();
+    }
+    const timer = window.setTimeout(requestPreview, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [canView, previewStage, weightNotifyFormat, textTemplate, textCustomTemplate]);
+
+  function insertTextPlaceholder(key: string) {
+    const token = `{{${key}}}`;
+    const textarea = customTemplateRef.current;
+    const start = textarea?.selectionStart ?? textCustomTemplate.length;
+    const end = textarea?.selectionEnd ?? textCustomTemplate.length;
+    const next = textCustomTemplate.slice(0, start) + token + textCustomTemplate.slice(end);
+    if ([...next].length > 2000) {
+      setActionError("自定义文字模板不能超过 2000 个字符。");
+      return;
+    }
+    setTextCustomTemplate(next);
+    setActionError("");
+    window.requestAnimationFrame(() => {
+      const element = customTemplateRef.current;
+      if (!element) return;
+      const cursor = start + token.length;
+      element.focus();
+      element.setSelectionRange(cursor, cursor);
+    });
+  }
 
   async function save() {
     if (!config) return;
@@ -189,6 +236,14 @@ export function WeComBotPage() {
     }
     if (secret.trim().length > 512) {
       setActionError("Secret 不能超过 512 个字符。");
+      return;
+    }
+    if ([...textCustomTemplate].length > 2000) {
+      setActionError("自定义文字模板不能超过 2000 个字符。");
+      return;
+    }
+    if (textTemplate === "custom" && !textCustomTemplate.trim()) {
+      setActionError("请填写自定义文字模板。");
       return;
     }
     if (photoMode === "selected" && photoCameraIds.length === 0) {
@@ -212,6 +267,7 @@ export function WeComBotPage() {
       displayName: trimmedName,
       weightNotifyFormat,
       textTemplate,
+      textCustomTemplate,
       photoMode,
       photoCameraIds,
       version: config.version,
@@ -283,6 +339,7 @@ export function WeComBotPage() {
   const trimmedChatId = chatId.trim();
   const photoCameras = config?.photoCameras ?? [];
   const textTemplateLabel = wecomTextTemplateOptions.find((option) => option.value === textTemplate)?.label ?? "详细版";
+  const textCustomRuneCount = [...textCustomTemplate].length;
 
   return <div className="space-y-5">
     <PageHeader
@@ -371,12 +428,50 @@ export function WeComBotPage() {
                     id="wecom-text-template"
                     value={textTemplate}
                     disabled={!canManage || busy}
-                    onChange={(event) => { setTextTemplate(isWecomTextTemplate(event.target.value) ? event.target.value : "detailed"); setActionError(""); }}
+                    onChange={(event) => {
+                      const next = isWecomTextTemplate(event.target.value) ? event.target.value : "detailed";
+                      setTextTemplate(next);
+                      if (next === "custom" && !textCustomTemplate.trim()) setTextCustomTemplate(config.textCustomDefault);
+                      setActionError("");
+                    }}
                   >
                     {wecomTextTemplateOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </Select>
                 </Field>}
               </div>
+
+              {weightNotifyFormat === "text" && textTemplate === "custom" && <div className="space-y-3">
+                <Field label="模板内容" htmlFor="wecom-text-custom-template">
+                  <Textarea
+                    ref={customTemplateRef}
+                    id="wecom-text-custom-template"
+                    rows={6}
+                    value={textCustomTemplate}
+                    disabled={!canManage || busy}
+                    spellCheck={false}
+                    placeholder="输入文字模板"
+                    onChange={(event) => { setTextCustomTemplate(event.target.value); setActionError(""); }}
+                  />
+                </Field>
+                <div className="rounded-control border border-border bg-neutral-background p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-text-secondary">可用占位符</p>
+                    <span className={`text-xs tabular-nums ${textCustomRuneCount > 2000 ? "text-error" : "text-text-tertiary"}`}>{textCustomRuneCount}/2000</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {config.textPlaceholders.map((item) => <button
+                      key={item.key}
+                      type="button"
+                      disabled={!canManage || busy}
+                      title={`{{${item.key}}} · 示例：${item.sample}`}
+                      onClick={() => insertTextPlaceholder(item.key)}
+                      className="rounded-control border border-border bg-surface px-2 py-1 text-xs text-text-secondary transition-colors hover:border-primary hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {item.label}
+                    </button>)}
+                  </div>
+                </div>
+              </div>}
 
               {config.secretConfigured && <label className="flex items-center gap-2 text-sm text-text-secondary">
                 <Checkbox checked={clearSecret} disabled={!canManage || busy} onChange={(event) => { setClearSecret(event.target.checked); if (event.target.checked) setSecret(""); setActionError(""); }} />

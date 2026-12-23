@@ -1014,13 +1014,18 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 	if err := json.Unmarshal(env.Data, &view); err != nil {
 		t.Fatal(err)
 	}
+	placeholders := map[string]wecomnotify.TextPlaceholder{}
+	for _, item := range view.TextPlaceholders {
+		placeholders[item.Key] = item
+	}
 	if view.Enabled || view.Version != 1 || !view.KeyConfigured || view.SecretConfigured || view.WeightNotifyFormat != "image" ||
-		view.TextTemplate != "detailed" || view.PhotoMode != "all" || len(view.PhotoCameraIDs) != 0 || len(view.PhotoCameras) != 0 || view.Connection.State != "disabled" {
+		view.TextTemplate != "detailed" || view.TextCustomTemplate != "" || view.TextCustomDefault != wecomnotify.DefaultCustomTextTemplate || view.PhotoMode != "all" || len(view.PhotoCameraIDs) != 0 || len(view.PhotoCameras) != 0 || view.Connection.State != "disabled" ||
+		len(view.TextPlaceholders) == 0 || placeholders["plate"].Label == "" || placeholders["plate"].Sample != "晋A12345" {
 		t.Fatalf("initial view = %+v", view)
 	}
 
 	// Save disabled config with a Secret: encrypted in DB, never returned or audited.
-	saveBody := fmt.Sprintf(`{"enabled":false,"botId":" bot-1 ","secretAction":"set","secret":%q,"chatId":" chat-1 ","displayName":" 汾池春 ","weightNotifyFormat":"text","textTemplate":"simple-material-party","photoMode":"selected","photoCameraIds":[2,1,1],"version":1}`, secretValue)
+	saveBody := fmt.Sprintf(`{"enabled":false,"botId":" bot-1 ","secretAction":"set","secret":%q,"chatId":" chat-1 ","displayName":" 汾池春 ","weightNotifyFormat":"text","textTemplate":"simple-material-party","textCustomTemplate":"{{plate}} 草稿","photoMode":"selected","photoCameraIds":[2,1,1],"version":1}`, secretValue)
 	_, env = call("PUT", saveBody, token)
 	if env.Code != 200 {
 		t.Fatalf("save = %+v", env)
@@ -1032,7 +1037,8 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if view.Version != 2 || !view.SecretConfigured || view.SecretMasked == "" || view.BotID != "bot-1" || view.ChatID != "chat-1" ||
-		view.DisplayName != "汾池春" || view.WeightNotifyFormat != "text" || view.TextTemplate != "simple-material-party" || view.PhotoMode != "selected" ||
+		view.DisplayName != "汾池春" || view.WeightNotifyFormat != "text" || view.TextTemplate != "simple-material-party" ||
+		view.TextCustomTemplate != "{{plate}} 草稿" || view.PhotoMode != "selected" ||
 		len(view.PhotoCameraIDs) != 2 || view.PhotoCameraIDs[0] != 1 || view.PhotoCameraIDs[1] != 2 {
 		t.Fatalf("saved view = %+v", view)
 	}
@@ -1040,7 +1046,8 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.WeightNotifyFormat != "text" || cfg.TextTemplate != "simple-material-party" || cfg.PhotoMode != "selected" || len(cfg.PhotoCameraIDs) != 2 {
+	if cfg.WeightNotifyFormat != "text" || cfg.TextTemplate != "simple-material-party" || cfg.TextCustomTemplate != "{{plate}} 草稿" ||
+		cfg.PhotoMode != "selected" || len(cfg.PhotoCameraIDs) != 2 {
 		t.Fatalf("stored notify/photo config = %+v", cfg)
 	}
 	if cfg.SecretCiphertext == "" || cfg.SecretCiphertext == secretValue || strings.Contains(cfg.SecretCiphertext, secretValue) {
@@ -1060,6 +1067,14 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 	if env.Code != 400 || env.Message != wecomnotify.ErrInvalid.Error() {
 		t.Fatalf("invalid text template save = %+v", env)
 	}
+	_, env = call("PUT", fmt.Sprintf(`{"enabled":false,"botId":"bot-1","secretAction":"keep","chatId":"chat-1","displayName":"汾池春","weightNotifyFormat":"text","textTemplate":"custom","textCustomTemplate":" ","version":2}`), token)
+	if env.Code != 400 || !strings.Contains(env.Message, "请填写自定义文字模板") {
+		t.Fatalf("empty custom text template save = %+v", env)
+	}
+	_, env = call("PUT", fmt.Sprintf(`{"enabled":false,"botId":"bot-1","secretAction":"keep","chatId":"chat-1","displayName":"汾池春","weightNotifyFormat":"text","textTemplate":"custom","textCustomTemplate":"{{missing}}","version":2}`), token)
+	if env.Code != 400 || !strings.Contains(env.Message, "未知占位符：{{missing}}") {
+		t.Fatalf("invalid custom text template save = %+v", env)
+	}
 	_, env = call("PUT", fmt.Sprintf(`{"enabled":false,"botId":"bot-1","secretAction":"keep","chatId":"chat-1","displayName":"汾池春","weightNotifyFormat":"text","photoMode":"bad","version":2}`), token)
 	if env.Code != 400 || env.Message != wecomnotify.ErrInvalid.Error() {
 		t.Fatalf("invalid photo mode save = %+v", env)
@@ -1074,6 +1089,26 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 		t.Fatalf("stale save = %+v", env)
 	}
 
+	// A custom template is stored and returned with its editable draft.
+	wantCustom := "【{{stage}}】{{plate}}\n净重：{{net}}"
+	_, env = call("PUT", `{"enabled":false,"botId":"bot-1","secretAction":"keep","chatId":"chat-1","displayName":"汾池春","weightNotifyFormat":"text","textTemplate":"custom","textCustomTemplate":"【{{stage}}】{{plate}}\n净重：{{net}}","photoMode":"selected","photoCameraIds":[2,1],"version":2}`, token)
+	if env.Code != 200 {
+		t.Fatalf("custom save = %+v", env)
+	}
+	if err := json.Unmarshal(env.Data, &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Version != 3 || view.TextTemplate != "custom" || view.TextCustomTemplate != wantCustom || len(view.TextPlaceholders) == 0 {
+		t.Fatalf("custom view = %+v", view)
+	}
+	cfg, err = repo.LoadConfig(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TextTemplate != "custom" || cfg.TextCustomTemplate != wantCustom {
+		t.Fatalf("stored custom template = %+v", cfg)
+	}
+
 	// Operator role can view but cannot modify.
 	assertEnvelopeCode(t, serveJSON(router, "POST", "/api/system/user", `{"username":"wecom-viewer","nickname":"企微只读","status":1}`, token), 200, 200, "success")
 	if err := db.GORM.Exec("INSERT INTO sys_user_role (user_id,role_id) SELECT u.id,r.id FROM sys_user u,sys_role r WHERE u.username=? AND r.role_code='WEIGHING_OPERATOR'", "wecom-viewer").Error; err != nil {
@@ -1084,7 +1119,7 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 	if env.Code != 200 {
 		t.Fatalf("viewer GET = %+v", env)
 	}
-	_, env = call("PUT", fmt.Sprintf(`{"enabled":false,"botId":"bot-1","secretAction":"keep","chatId":"chat-1","displayName":"汾池春","version":2}`), viewer)
+	_, env = call("PUT", fmt.Sprintf(`{"enabled":false,"botId":"bot-1","secretAction":"keep","chatId":"chat-1","displayName":"汾池春","version":3}`), viewer)
 	if env.Code != 403 {
 		t.Fatalf("viewer PUT = %+v", env)
 	}
@@ -1104,6 +1139,22 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 		t.Fatalf("preview data = %+v", previewEnv.Data)
 	}
 	assertEnvelopeCode(t, serveJSON(router, "GET", path+"/preview?stage=second&format=text&textTemplate=bad", "", viewer), 200, 400, wecomnotify.ErrInvalid.Error())
+
+	// POST preview renders an unsaved custom template and validates its placeholders.
+	previewResp = serveJSON(router, "POST", path+"/preview", `{"stage":"second","format":"text","textTemplate":"custom","textCustomTemplate":"【{{stage}}】{{plate}} 净重 {{net}}"}`, viewer)
+	if err := json.Unmarshal(previewResp.Body.Bytes(), &previewEnv); err != nil || previewEnv.Code != 200 {
+		t.Fatalf("custom preview = %+v err=%v body=%s", previewEnv, err, previewResp.Body.String())
+	}
+	if previewEnv.Data.Format != "text" || previewEnv.Data.Stage != "second" || previewEnv.Data.TextTemplate != "custom" ||
+		previewEnv.Data.Text != "【回磅】晋A12345 净重 17 吨" {
+		t.Fatalf("custom preview data = %+v", previewEnv.Data)
+	}
+	invalidPreview := serveJSON(router, "POST", path+"/preview", `{"stage":"second","format":"text","textTemplate":"custom","textCustomTemplate":"{{missing}}"}`, viewer)
+	if err := json.Unmarshal(invalidPreview.Body.Bytes(), &previewEnv); err != nil || previewEnv.Code != 400 ||
+		!strings.Contains(previewEnv.Message, "未知占位符：{{missing}}") {
+		t.Fatalf("invalid custom preview = %+v err=%v body=%s", previewEnv, err, invalidPreview.Body.String())
+	}
+	assertEnvelopeCode(t, serveJSON(router, "POST", path+"/preview", `{"stage":"second","format":"image","textTemplate":"custom","textCustomTemplate":"{{missing}}"}`, viewer), 200, 200, "success")
 
 	// Test send requires a connected bot while reconnect on disabled config is idempotent.
 	testResp := serveJSON(router, "POST", path+"/test", `{}`, token)
@@ -1153,7 +1204,7 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 	if err := json.Unmarshal(env.Data, &view); err != nil {
 		t.Fatal(err)
 	}
-	if view.SecretConfigured || view.SecretMasked != "" || view.Version != 3 || view.WeightNotifyFormat != "text" ||
+	if view.SecretConfigured || view.SecretMasked != "" || view.Version != 4 || view.WeightNotifyFormat != "text" ||
 		view.TextTemplate != "detailed" || view.PhotoMode != "none" || len(view.PhotoCameraIDs) != 2 {
 		t.Fatalf("cleared view = %+v", view)
 	}
@@ -1165,9 +1216,16 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 	// A service without the local key cannot save a new Secret.
 	noKey := wecomnotify.NewService(repo, nil, nil, nil)
 	if _, err := noKey.SaveConfig(context.Background(), wecomnotify.BotConfigInput{
-		Enabled: false, BotID: "bot-1", SecretAction: "set", Secret: "new-secret", ChatID: "chat-1", DisplayName: "汾池春", Version: 3,
+		Enabled: false, BotID: "bot-1", SecretAction: "set", Secret: "new-secret", ChatID: "chat-1", DisplayName: "汾池春", Version: 4,
 	}, audit.Event{}); !errors.Is(err, wecomnotify.ErrKeyMissing) {
 		t.Fatalf("save without key err = %v", err)
+	}
+
+	// Database constraints reject empty, blank and oversized custom templates.
+	for name, value := range map[string]string{"empty": "", "blank": "  ", "oversized": strings.Repeat("长", 2001)} {
+		if err := db.GORM.Exec("UPDATE wb_wecom_bot_config SET text_template = 'custom', text_template_custom = ? WHERE id = 1", value).Error; err == nil {
+			t.Fatalf("database accepted invalid custom template: %s", name)
+		}
 	}
 
 	var saves, reconnects int64
@@ -1177,7 +1235,7 @@ func TestPostgresWecomBotHTTPConfigEncryptionAndAudit(t *testing.T) {
 	if err := db.GORM.Table("sys_oper_log").Where("module_name = 'weighing.wecom.bot' AND operation_type = 'wecom-bot.reconnect'").Count(&reconnects).Error; err != nil {
 		t.Fatal(err)
 	}
-	if saves != 2 || reconnects != 1 {
+	if saves != 3 || reconnects != 1 {
 		t.Fatalf("audit counts saves=%d reconnects=%d", saves, reconnects)
 	}
 }

@@ -83,14 +83,20 @@ func TestBuildWeighingWeightCardBuildsStructuredCard(t *testing.T) {
 	if first.DocLabel != "任务单号" || first.DocNo != "RW-0007" {
 		t.Fatalf("first doc = %+v", first)
 	}
-	if first.WeightLabel != "毛重" || first.Reading != "12.5" || first.Gross != "12.5" || first.Tare != "—" || first.Net != "—" {
+	if first.WeightLabel != "毛重" || first.Reading != "12.5" || first.Gross != "12.5" || first.Tare != "—" || first.Net != "—" ||
+		first.StageWeightLabel != "毛重" || first.StageWeight != "12.5" {
 		t.Fatalf("first weights = %+v", first)
 	}
 	if first.SourceLabel != "系统采集数据" || first.CapturedAt != "2026-12-18 09:02:03" {
 		t.Fatalf("first meta = %+v", first)
 	}
+	if first.TaskNo != "RW-0007" || first.TicketNo != "" || first.Title != "" || first.Operator != "张三" ||
+		first.FirstWeighedAt != "2026-12-18 09:02:03" || first.SecondWeighedAt != "" || first.NetBeforeAdjustment != "" {
+		t.Fatalf("first print-slip snapshot = %+v", first)
+	}
 
 	manual := record
+	manual.Kind = "tare"
 	manual.Source = "manual"
 	manual.ActorName = "手工员"
 	view := ticketView(ticket)
@@ -101,8 +107,13 @@ func TestBuildWeighingWeightCardBuildsStructuredCard(t *testing.T) {
 	if second.DocLabel != "磅单号" || second.DocNo != "GB0021" {
 		t.Fatalf("second doc = %+v", second)
 	}
-	if second.WeightLabel != "净重" || second.Reading != "18.5" || second.Gross != "31" || second.Tare != "12.5" || second.Net != "18.5" {
+	if second.WeightLabel != "净重" || second.Reading != "18.5" || second.Gross != "31" || second.Tare != "12.5" || second.Net != "18.5" || second.NetBeforeAdjustment != "18.5" ||
+		second.StageWeightLabel != "皮重" || second.StageWeight != "12.5" {
 		t.Fatalf("second weights = %+v", second)
+	}
+	if second.TaskNo != "RW-0007" || second.TicketNo != "GB0021" || second.Title != "酒厂过磅单" || second.Operator != "李四" ||
+		second.FirstWeighedAt != "2026-12-18 08:32:03" || second.SecondWeighedAt != "2026-12-18 09:07:03" {
+		t.Fatalf("second print-slip snapshot = %+v", second)
 	}
 	if second.AdjustmentLabel != "" || second.Adjustment != "" || second.AdjustmentDetail != "" {
 		t.Fatalf("no-adjustment card should not show deduction: %+v", second)
@@ -137,8 +148,29 @@ func TestBuildWeighingWeightCardBuildsStructuredCard(t *testing.T) {
 	outboundFirst := buildWeighingWeightCard(outboundTask, outboundRecord, nil, wecomnotify.EventFirstWeigh)
 	if outboundFirst.Business != "出厂装货" || outboundFirst.PartyLabel != "收货方" ||
 		outboundFirst.WeightLabel != "皮重" || outboundFirst.Reading != "12.5" ||
+		outboundFirst.StageWeightLabel != "皮重" || outboundFirst.StageWeight != "12.5" ||
 		outboundFirst.Gross != "—" || outboundFirst.Tare != "12.5" || outboundFirst.Net != "—" {
 		t.Fatalf("outbound first weights = %+v", outboundFirst)
+	}
+	// A legacy first-weigh record without kind still derives its stage weight
+	// label from the business direction.
+	outboundLegacy := record
+	outboundLegacy.Kind = ""
+	outboundLegacyWeight := buildWeighingWeightCard(outboundTask, outboundLegacy, nil, wecomnotify.EventFirstWeigh)
+	if outboundLegacyWeight.StageWeightLabel != "皮重" || outboundLegacyWeight.StageWeight != "12.5" ||
+		outboundLegacyWeight.WeightLabel != "皮重" || outboundLegacyWeight.Tare != "12.5" {
+		t.Fatalf("outbound first without kind = %+v", outboundLegacyWeight)
+	}
+	// Outbound return weigh is the gross reading, not tare.
+	outboundTicket := ticket
+	outboundTicket.Business = outboundTask.Business
+	outboundSecondView := ticketView(outboundTicket)
+	outboundSecond := buildWeighingWeightCard(outboundTask, WeighRecord{
+		ID: 22, TaskID: 7, Source: "collected", Kind: "gross", Weight: Tonnes(31000),
+		CapturedAt: record.CapturedAt, ConfirmedAt: record.ConfirmedAt, ActorName: "张三",
+	}, &outboundSecondView, wecomnotify.EventSecondWeigh)
+	if outboundSecond.Business != "出厂装货" || outboundSecond.StageWeightLabel != "毛重" || outboundSecond.StageWeight != "31" {
+		t.Fatalf("outbound second stage weight = %+v", outboundSecond)
 	}
 	if _, err := agentprinter.PrepareWeightCard(&agentprinter.WeightCard{
 		StageCode: second.StageCode, Stage: second.Stage, Business: second.Business, Plate: second.Plate,

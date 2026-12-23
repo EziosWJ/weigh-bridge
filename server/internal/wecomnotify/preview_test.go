@@ -60,6 +60,25 @@ func TestPreviewTextSamplesAndValidation(t *testing.T) {
 	if _, err := service.Preview(ctx, PreviewInput{Stage: "first", Format: WeightFormatText, TextTemplate: "weird"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("invalid template err = %v", err)
 	}
+	custom, err := service.Preview(ctx, PreviewInput{
+		Stage: "second", Format: WeightFormatText, TextTemplate: TextTemplateCustom,
+		TextCustomTemplate: "{{plate}} 净重 {{net}}",
+	})
+	if err != nil {
+		t.Fatalf("custom preview: %v", err)
+	}
+	if custom.TextTemplate != TextTemplateCustom || custom.Text != "晋A12345 净重 17 吨" {
+		t.Fatalf("custom preview = %+v", custom)
+	}
+	if _, err := service.Preview(ctx, PreviewInput{
+		Stage: "second", Format: WeightFormatText, TextTemplate: TextTemplateCustom,
+		TextCustomTemplate: "{{missing}}",
+	}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "{{missing}}") {
+		t.Fatalf("invalid custom preview err = %v", err)
+	}
+	if _, err := service.Preview(ctx, PreviewInput{Stage: "first", Format: WeightFormatImage, TextTemplate: TextTemplateCustom}); err != nil {
+		t.Fatalf("image preview must ignore empty custom template: %v", err)
+	}
 }
 
 func TestPreviewImageReturnsDataURL(t *testing.T) {

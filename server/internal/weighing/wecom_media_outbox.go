@@ -181,9 +181,14 @@ func buildWeighingWeightCard(task Task, record WeighRecord, ticket *TicketView, 
 		docLabel, docNo = "磅单号", ticket.TicketNo
 	}
 	gross, tare, net := "—", "—", "—"
+	netBeforeAdjustment := ""
 	adjustmentLabel, adjustment, adjustmentDetail := "", "", ""
+	stageKind := strings.TrimSpace(record.Kind)
+	if stageKind == "" {
+		stageKind = weighingKind(business.Direction, stageCode)
+	}
 	stageWeightLabel, stageWeight := "毛重", record.Weight.String()
-	if record.Kind != "" && record.Kind != "gross" {
+	if stageKind != "gross" {
 		stageWeightLabel = "皮重"
 	}
 	weightLabel, reading := "毛重", record.Weight.String()
@@ -191,42 +196,64 @@ func buildWeighingWeightCard(task Task, record WeighRecord, ticket *TicketView, 
 		weightLabel = "净重"
 		if ticket != nil {
 			gross, tare, net = ticket.FinalGross.String(), ticket.FinalTare.String(), ticket.FinalNet.String()
+			netBeforeAdjustment = (ticket.FinalGross - ticket.FinalTare).String()
 			reading = net
 			adjustmentLabel, adjustment, adjustmentDetail = netAdjustmentDisplay(*ticket)
 		} else {
 			reading = "—"
 		}
-	} else if record.Kind == "gross" {
+	} else if stageKind == "gross" {
 		gross = record.Weight.String()
 		weightLabel = "毛重"
 	} else {
 		tare = record.Weight.String()
 		weightLabel = "皮重"
 	}
-	return &wecomnotify.WeighCard{
-		StageCode:        stageCode,
-		Stage:            stage,
-		Business:         weighingDirectionText(business.Direction),
-		Plate:            business.Plate,
-		Material:         weighingMaterialText(business),
-		MaterialName:     strings.TrimSpace(business.MaterialName),
-		PartyLabel:       weighingPartyLabel(business.Direction),
-		PartyName:        business.PartyName,
-		DocLabel:         docLabel,
-		DocNo:            docNo,
-		WeightLabel:      weightLabel,
-		Reading:          reading,
-		StageWeightLabel: stageWeightLabel,
-		StageWeight:      stageWeight,
-		Gross:            gross,
-		Tare:             tare,
-		AdjustmentLabel:  adjustmentLabel,
-		Adjustment:       adjustment,
-		AdjustmentDetail: adjustmentDetail,
-		Net:              net,
-		CapturedAt:       weighingTimeText(record.CapturedAt),
-		SourceLabel:      sourceLabel,
+	card := &wecomnotify.WeighCard{
+		StageCode:           stageCode,
+		Stage:               stage,
+		Business:            weighingDirectionText(business.Direction),
+		Plate:               business.Plate,
+		Material:            weighingMaterialText(business),
+		MaterialName:        strings.TrimSpace(business.MaterialName),
+		PartyLabel:          weighingPartyLabel(business.Direction),
+		PartyName:           business.PartyName,
+		DocLabel:            docLabel,
+		DocNo:               docNo,
+		WeightLabel:         weightLabel,
+		Reading:             reading,
+		StageWeightLabel:    stageWeightLabel,
+		StageWeight:         stageWeight,
+		Gross:               gross,
+		Tare:                tare,
+		NetBeforeAdjustment: netBeforeAdjustment,
+		AdjustmentLabel:     adjustmentLabel,
+		Adjustment:          adjustment,
+		AdjustmentDetail:    adjustmentDetail,
+		Net:                 net,
+		CapturedAt:          weighingTimeText(record.CapturedAt),
+		SourceLabel:         sourceLabel,
+		TaskNo:              strings.TrimSpace(task.TaskNo),
+		Operator:            strings.TrimSpace(record.ActorName),
 	}
+	if ticket != nil {
+		if issuer := strings.TrimSpace(ticket.IssuerName); issuer != "" {
+			card.Operator = issuer
+		}
+		card.TicketNo = strings.TrimSpace(ticket.TicketNo)
+		card.Title = printSheetTitle(ticket.TicketTitle)
+		card.FirstWeighedAt = ticketRecordTime(*ticket, ticket.FirstRecordID)
+		card.SecondWeighedAt = ticketRecordTime(*ticket, ticket.SecondRecordID)
+		return card
+	}
+	if eventType == wecomnotify.EventFirstWeigh {
+		confirmedAt := record.ConfirmedAt
+		if confirmedAt.IsZero() {
+			confirmedAt = record.CapturedAt
+		}
+		card.FirstWeighedAt = weighingTimeText(confirmedAt)
+	}
+	return card
 }
 
 func buildTicketPrintSheet(ticket Ticket) *PrintSheet {

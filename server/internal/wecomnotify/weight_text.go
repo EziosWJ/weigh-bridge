@@ -22,11 +22,12 @@ var conciseTextSpecs = []conciseTextSpec{
 }
 
 // lookupTextTemplate resolves a configured template ID and reports whether it
-// is valid. Detailed is always valid.
+// is valid. Detailed and custom are always valid; custom source validation is
+// handled by compileWeightTextPlan.
 func lookupTextTemplate(value string) (string, bool) {
 	trimmed := strings.ToLower(strings.TrimSpace(value))
-	if trimmed == TextTemplateDetailed {
-		return TextTemplateDetailed, true
+	if trimmed == TextTemplateDetailed || trimmed == TextTemplateCustom {
+		return trimmed, true
 	}
 	for _, spec := range conciseTextSpecs {
 		if trimmed == spec.ID {
@@ -57,6 +58,91 @@ func weightCardMaterial(card *WeighCard) string {
 		material = cleanWeightText(strings.SplitN(card.Material, " / ", 2)[0])
 	}
 	return material
+}
+
+func weightCardStageName(card *WeighCard) string {
+	if stage := cleanWeightText(card.Stage); hasWeightTextValue(stage) {
+		return stage
+	}
+	if card.StageCode == "second" {
+		return "回磅"
+	}
+	return "首磅"
+}
+
+func weightCardStageIsSecond(card *WeighCard) bool {
+	if card.StageCode != "" {
+		return card.StageCode == "second"
+	}
+	return cleanWeightText(card.Stage) == "回磅"
+}
+
+func weightCardDirectionIsOutbound(card *WeighCard) bool {
+	return strings.Contains(cleanWeightText(card.Business), "出厂")
+}
+
+func weightCardStageWeightLabel(card *WeighCard) string {
+	outbound := weightCardDirectionIsOutbound(card)
+	second := weightCardStageIsSecond(card)
+	if (outbound && second) || (!outbound && !second) {
+		return "毛重"
+	}
+	return "皮重"
+}
+
+// weightCardStageWeights resolves the actual reading label and value for the
+// current weighing stage. Newer snapshots carry stageWeight directly; older
+// queued events fall back using the stage, business direction and stored
+// weights.
+func weightCardStageWeights(card *WeighCard) (label, value string) {
+	label = cleanWeightText(card.StageWeightLabel)
+	value = cleanWeightText(card.StageWeight)
+	if hasWeightTextValue(value) {
+		if !hasWeightTextValue(label) {
+			label = weightCardStageWeightLabel(card)
+		}
+		return label, value
+	}
+	if !weightCardStageIsSecond(card) {
+		// A first-weigh legacy snapshot stores its reading in WeightLabel and
+		// Reading; derive the label from direction when it was not recorded.
+		label = cleanWeightText(card.WeightLabel)
+		if !hasWeightTextValue(label) {
+			label = weightCardStageWeightLabel(card)
+		}
+		value = cleanWeightText(card.Reading)
+		if !hasWeightTextValue(value) {
+			if weightCardStageWeightLabel(card) == "毛重" {
+				value = cleanWeightText(card.Gross)
+			} else {
+				value = cleanWeightText(card.Tare)
+			}
+		}
+		if !hasWeightTextValue(value) {
+			return "", ""
+		}
+		return label, value
+	}
+	net := cleanWeightText(card.Net)
+	if !hasWeightTextValue(net) {
+		net = cleanWeightText(card.Reading)
+	}
+	if weightCardDirectionIsOutbound(card) {
+		value = cleanWeightText(card.Gross)
+		if !hasWeightTextValue(label) {
+			label = "毛重"
+		}
+	} else {
+		value = cleanWeightText(card.Tare)
+		if !hasWeightTextValue(label) {
+			label = "皮重"
+		}
+	}
+	if !hasWeightTextValue(value) {
+		value = net
+		label = ""
+	}
+	return label, value
 }
 
 // formatWeightText creates the configured text template for first/second weigh
@@ -138,14 +224,7 @@ func formatDetailedWeightText(card *WeighCard) string {
 }
 
 func formatConciseWeightText(card *WeighCard, spec conciseTextSpec) string {
-	stage := cleanWeightText(card.Stage)
-	if stage == "" {
-		if card.StageCode == "second" {
-			stage = "回磅"
-		} else {
-			stage = "首磅"
-		}
-	}
+	stage := weightCardStageName(card)
 	if !strings.HasSuffix(stage, "完成") {
 		stage += "完成"
 	}
@@ -175,27 +254,7 @@ func formatConciseWeightText(card *WeighCard, spec conciseTextSpec) string {
 		if !hasWeightTextValue(net) {
 			net = cleanWeightText(card.Reading)
 		}
-		stageWeight := cleanWeightText(card.StageWeight)
-		stageWeightLabel := cleanWeightText(card.StageWeightLabel)
-		if !hasWeightTextValue(stageWeight) {
-			// Older queued events may not carry the stage reading; derive it
-			// from direction and final weights as a safe fallback.
-			if strings.Contains(cleanWeightText(card.Business), "出厂") {
-				stageWeight = cleanWeightText(card.Gross)
-				if !hasWeightTextValue(stageWeightLabel) {
-					stageWeightLabel = "毛重"
-				}
-			} else {
-				stageWeight = cleanWeightText(card.Tare)
-				if !hasWeightTextValue(stageWeightLabel) {
-					stageWeightLabel = "皮重"
-				}
-			}
-			if !hasWeightTextValue(stageWeight) {
-				stageWeight = net
-				stageWeightLabel = ""
-			}
-		}
+		stageWeightLabel, stageWeight := weightCardStageWeights(card)
 		if hasWeightTextValue(stageWeight) {
 			label := "回磅重量"
 			if hasWeightTextValue(stageWeightLabel) {
