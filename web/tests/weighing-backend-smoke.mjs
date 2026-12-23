@@ -242,7 +242,7 @@ try {
     await page.setViewportSize({ width: 1366, height: 768 });
     if (stage === '回磅') {
       await completed.getByRole('link', { name: /^F001-/ }).waitFor();
-      if (expectAutomaticPrint) await completed.getByRole('button', { name: /查看打印状态|核实打印结果/ }).waitFor();
+      if (expectAutomaticPrint) await completed.getByRole('button', { name: '补打', exact: true }).waitFor();
       else await completed.getByRole('button', { name: '打印本单', exact: true }).waitFor();
     } else {
       for (const label of ['任务号', `首磅${kind}`, '首磅时间']) await completed.getByText(label, { exact: true }).waitFor();
@@ -469,18 +469,12 @@ try {
   assert.ok(mockPrints.some(row => row.attemptId === firstPrint.id), 'Agent 必须收到已登记的同一打印尝试');
   assert.deepEqual(mockPrints.find(row => row.attemptId === firstPrint.id).ticket.printSheet, unknownPrint.printSheet, 'Agent 与 Web 使用同一份精简字段');
   await settings.locator('.paper-sheet').first().waitFor();
-  await page.getByRole('button', { name: '查看打印状态', exact: true }).click();
-  await page.getByText('已提交 · 待设备回执', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '收起', exact: true }).click();
-  await call(`/api/weighing/print-attempts/${firstPrint.id}/result`, 'POST', {
-    requestId: crypto.randomUUID(), status: 'unknown', reason: '隔离测试模拟回执不明确',
-  });
-  await page.getByRole('button', { name: '核实打印结果', exact: true }).click();
-  await page.getByRole('checkbox', { name: '已核实现场出纸情况' }).waitFor();
-  assert.equal((await call(`/api/weighing/tickets/${currentTicket.id}/print-attempts`)).length, attemptsBeforePreview.length + 1, '状态查询不发起补打');
-  await page.getByRole('checkbox', { name: '已核实现场出纸情况' }).check();
-  await page.getByLabel('补打原因').fill('客户要求重新打印');
-  await page.getByRole('button', { name: '确认补打', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '待核实' }).waitFor();
+  assert.equal((await call(`/api/weighing/tickets/${currentTicket.id}/print-attempts`)).length, attemptsBeforePreview.length + 1, '等待设备回执时不发起补打');
+  await page.getByRole('button', { name: '补打', exact: true }).click();
+  const reprintDialog = page.getByRole('dialog', { name: '确认补打', exact: true });
+  await reprintDialog.getByText(/可能重复出纸/).waitFor();
+  await reprintDialog.getByRole('button', { name: '确认补打', exact: true }).click();
   let secondPrint;
   for (let n = 0; n < 40 && !secondPrint; n += 1) {
     const attempts = await call(`/api/weighing/tickets/${currentTicket.id}/print-attempts`);
@@ -488,6 +482,10 @@ try {
     else await delay(100);
   }
   assert.ok(secondPrint, '补打尝试必须在派发前登记');
+  assert.equal(secondPrint.intent, 'reprint');
+  assert.equal(secondPrint.reason, '操作员直接补打');
+  const attemptsAfterReprint = await call(`/api/weighing/tickets/${currentTicket.id}/print-attempts`);
+  assert.ok(attemptsAfterReprint.find(row => row.id === firstPrint.id)?.closedAt, '直接补打时自动关闭上次未决尝试，不伪造已出纸');
   const reprinted = await call(`/api/weighing/tickets/${currentTicket.id}`);
   assert.equal(reprinted.reprintCount, 1);
   assert.equal(reprinted.printStatus, 'unknown');
@@ -508,7 +506,14 @@ try {
   const finalPrintStatus=(await call(`/api/weighing/tickets/${currentTicket.id}`)).printStatus;
   if (finalPrintStatus !== 'printed') { const st=await (await fetch(`${mockUrl}/api/state`)).json(); console.error('MOCK_PRINTS='+JSON.stringify((st.prints||[]).map(r=>({a:r.attemptId,s:r.status})))); console.error('TICKET_PRINT='+JSON.stringify(await call(`/api/weighing/tickets/${currentTicket.id}/print-attempts`))); }
   assert.equal(finalPrintStatus,'printed');
-  console.log('browser: initial print, submitted and unknown status reads, explicit reprint, and device result passed');
+  await page.getByRole('status').filter({ hasText: /^已打印/ }).waitFor();
+  const reprintAfterPrinted = page.getByRole('button', { name: '补打', exact: true });
+  assert.equal(await reprintAfterPrinted.isEnabled(), true, '已打印后仍可直接补打');
+  await reprintAfterPrinted.click();
+  const printedReprintDialog = page.getByRole('dialog', { name: '确认补打', exact: true });
+  await printedReprintDialog.waitFor();
+  await printedReprintDialog.getByRole('button', { name: '取消', exact: true }).click();
+  console.log('browser: initial print, unknown status polling, direct reprint, and device result passed');
 
 
 
