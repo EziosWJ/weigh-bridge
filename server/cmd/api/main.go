@@ -295,6 +295,8 @@ func main() {
 	cameraService.Start(monitoringContext)
 	wecomService.Start(monitoringContext)
 	go wecomWorker.Run(monitoringContext)
+	wecomSummaryScheduler := &wecomnotify.SummaryScheduler{Store: wecomRepo, Logger: application.Logger}
+	go wecomSummaryScheduler.Run(monitoringContext)
 	if cfg.MasterSync.Enabled {
 		go weighService.RunTemporaryPartySyncWorker(monitoringContext)
 		go weighService.RunTaskSyncWorker(monitoringContext)

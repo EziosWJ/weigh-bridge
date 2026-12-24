@@ -27,9 +27,12 @@ import {
   type WecomPreviewResult,
   type WecomPreviewStage,
   type WecomSecretAction,
+  type WecomSummaryRule,
+  type WecomSummaryRuleInput,
   type WecomTextTemplate,
   type WecomWeightNotifyFormat,
 } from "@/types/wecom-bot";
+import type { Material } from "@/types/weighing";
 
 const stateTones: Record<WecomConnectionState, "success" | "warning" | "error" | "info" | "neutral"> = {
   disabled: "neutral",
@@ -99,6 +102,16 @@ export function WeComBotPage() {
   const [reconnecting, setReconnecting] = useState(false);
   const [testingChatId, setTestingChatId] = useState("");
   const [testResult, setTestResult] = useState<{ chatId: string; code: string } | null>(null);
+
+  const [summaryRules, setSummaryRules] = useState<WecomSummaryRule[] | null>(null);
+  const [summaryError, setSummaryError] = useState("");
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [materials, setMaterials] = useState<Material[]>([]);
+  const [ruleEditing, setRuleEditing] = useState<{
+    id?: number; version?: number; name: string; materialId: string; cutoverHour: string; pushTime: string; enabled: boolean;
+  } | null>(null);
+  const [ruleSaving, setRuleSaving] = useState(false);
+  const [ruleDeletingId, setRuleDeletingId] = useState<number | null>(null);
 
   const canView = permissions?.includes("weighing:wecom:view") ?? false;
   const canManage = permissions?.includes("weighing:wecom:manage") ?? false;
@@ -320,6 +333,83 @@ export function WeComBotPage() {
       setActionError(getErrorMessage(failure, "测试发送失败"));
     } finally {
       setTestingChatId("");
+    }
+  }
+
+  const loadSummary = useCallback(async () => {
+    setSummaryLoading(true);
+    setSummaryError("");
+    try {
+      const [rules, materialRows] = await Promise.all([
+        wecomBotApi.summaryRules(),
+        weighingApi.materials().catch(() => [] as Material[]),
+      ]);
+      setSummaryRules(rules);
+      setMaterials(materialRows.filter((material) => material.enabled));
+    } catch (failure) {
+      setSummaryError(getErrorMessage(failure, "汇总规则加载失败"));
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (canView) void loadSummary();
+  }, [canView, loadSummary]);
+
+  async function saveRule() {
+    if (!ruleEditing) return;
+    const name = ruleEditing.name.trim();
+    const pushTime = ruleEditing.pushTime.trim().slice(0, 5);
+    const cutoverHour = Number(ruleEditing.cutoverHour);
+    if (!name) { setSummaryError("请填写规则名称。"); return; }
+    if (!/^\d{2}:\d{2}$/.test(pushTime) || pushTime < `${String(cutoverHour).padStart(2, "0")}:00`) {
+      setSummaryError("推送时间必须晚于或等于业务日切点时间。");
+      return;
+    }
+    const input: WecomSummaryRuleInput = {
+      name,
+      materialId: ruleEditing.materialId ? Number(ruleEditing.materialId) : null,
+      cutoverHour,
+      pushTime,
+      enabled: ruleEditing.enabled,
+    };
+    if (ruleEditing.id) {
+      input.id = ruleEditing.id;
+      input.version = ruleEditing.version;
+    }
+    setRuleSaving(true);
+    setSummaryError("");
+    try {
+      const saved = await wecomBotApi.saveSummaryRule(input);
+      setSummaryRules((current) => {
+        if (!current) return [saved];
+        return current.some((rule) => rule.id === saved.id)
+          ? current.map((rule) => rule.id === saved.id ? saved : rule)
+          : [...current, saved];
+      });
+      setRuleEditing(null);
+      toast.success(saved.enabled ? "汇总规则已保存并启用" : "汇总规则已保存");
+    } catch (failure) {
+      setSummaryError(getErrorMessage(failure, "汇总规则保存失败"));
+    } finally {
+      setRuleSaving(false);
+    }
+  }
+
+  async function deleteRule(rule: WecomSummaryRule) {
+    if (!window.confirm(`确认删除汇总规则「${rule.name}」？`)) return;
+    setRuleDeletingId(rule.id);
+    setSummaryError("");
+    try {
+      await wecomBotApi.deleteSummaryRule(rule.id, rule.version);
+      setSummaryRules((current) => current?.filter((item) => item.id !== rule.id) ?? []);
+      if (ruleEditing?.id === rule.id) setRuleEditing(null);
+      toast.success("汇总规则已删除");
+    } catch (failure) {
+      setSummaryError(getErrorMessage(failure, "汇总规则删除失败"));
+    } finally {
+      setRuleDeletingId(null);
     }
   }
 
@@ -571,6 +661,136 @@ export function WeComBotPage() {
                     </label>)}
                   </div>}
                 <p className="text-xs text-text-tertiary">只在摄像头实际抓拍成功时发送；已停用或未开启抓拍的摄像头不会产生照片。</p>
+              </div>}
+            </div>
+          </ContentCard>
+
+          <ContentCard
+            title="汇总简报"
+            extra={canManage ? <Button
+              type="button"
+              size="sm"
+              disabled={ruleSaving || ruleDeletingId !== null}
+              onClick={() => {
+                const grains = materials.find((material) => material.name.includes("酒糟"));
+                setSummaryError("");
+                setRuleEditing({
+                  name: grains ? `${grains.name}业务日简报` : "",
+                  materialId: grains ? grains.id : "",
+                  cutoverHour: grains ? "3" : "0",
+                  pushTime: grains ? "03:05" : "00:05",
+                  enabled: false,
+                });
+              }}
+            >新增规则</Button> : undefined}
+          >
+            <div className="space-y-4">
+              {summaryError && <p role="alert" className="rounded-control border border-error-border bg-error-background px-3 py-2 text-sm text-error">{summaryError}</p>}
+              {summaryLoading && summaryRules === null && <p role="status" className="text-sm text-text-tertiary">正在加载汇总规则…</p>}
+              {!summaryLoading && summaryRules?.length === 0 && !ruleEditing && <p className="text-sm text-text-tertiary">暂无汇总规则。</p>}
+              {summaryRules && summaryRules.length > 0 && <ul className="space-y-2">
+                {summaryRules.map((rule) => <li key={rule.id} className="rounded-control border border-border px-3 py-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-medium text-text-primary">{rule.name}</p>
+                        <StatusTag tone={rule.enabled ? "success" : "neutral"}>{rule.enabled ? "已启用" : "已停用"}</StatusTag>
+                      </div>
+                      <p className="mt-1 text-xs text-text-tertiary">
+                        物料：{rule.materialName} · 业务日切点 {String(rule.cutoverHour).padStart(2, "0")}:00 · 推送时间 {rule.pushTime}
+                      </p>
+                    </div>
+                    {canManage && <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={ruleSaving || ruleDeletingId !== null}
+                        onClick={() => {
+                          setSummaryError("");
+                          setRuleEditing({
+                            id: rule.id,
+                            version: rule.version,
+                            name: rule.name,
+                            materialId: rule.materialId == null ? "" : String(rule.materialId),
+                            cutoverHour: String(rule.cutoverHour),
+                            pushTime: rule.pushTime,
+                            enabled: rule.enabled,
+                          });
+                        }}
+                      >编辑</Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={ruleSaving || ruleDeletingId !== null}
+                        onClick={() => void deleteRule(rule)}
+                      >{ruleDeletingId === rule.id ? "删除中…" : "删除"}</Button>
+                    </div>}
+                  </div>
+                </li>)}
+              </ul>}
+
+              {ruleEditing && <div
+                className="space-y-4 rounded-control border border-border bg-neutral-background p-3"
+                onKeyDown={(event) => { if (event.key === "Enter" && !(event.target instanceof HTMLTextAreaElement)) event.preventDefault(); }}
+              >
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="规则名称" htmlFor="wecom-summary-name" required>
+                    <Input
+                      id="wecom-summary-name"
+                      value={ruleEditing.name}
+                      maxLength={100}
+                      disabled={!canManage || ruleSaving}
+                      autoComplete="off"
+                      placeholder="例如：酒糟业务日简报"
+                      onChange={(event) => { setRuleEditing({ ...ruleEditing, name: event.target.value }); setSummaryError(""); }}
+                    />
+                  </Field>
+                  <Field label="物料" htmlFor="wecom-summary-material">
+                    <Select
+                      id="wecom-summary-material"
+                      value={ruleEditing.materialId}
+                      disabled={!canManage || ruleSaving}
+                      onChange={(event) => { setRuleEditing({ ...ruleEditing, materialId: event.target.value }); setSummaryError(""); }}
+                    >
+                      <option value="">全部物料</option>
+                      {materials.map((material) => <option key={material.id} value={material.id}>{material.name}{material.spec ? ` / ${material.spec}` : ""}</option>)}
+                    </Select>
+                  </Field>
+                  <Field label="业务日切点" htmlFor="wecom-summary-cutover" hint="该时刻之前属于前一天；03:00 表示凌晨 3 点切日。">
+                    <Select
+                      id="wecom-summary-cutover"
+                      value={ruleEditing.cutoverHour}
+                      disabled={!canManage || ruleSaving}
+                      onChange={(event) => { setRuleEditing({ ...ruleEditing, cutoverHour: event.target.value }); setSummaryError(""); }}
+                    >
+                      {Array.from({ length: 24 }, (_, hour) => String(hour)).map((hour) => <option key={hour} value={hour}>{hour.padStart(2, "0")}:00</option>)}
+                    </Select>
+                  </Field>
+                  <Field label="推送时间" htmlFor="wecom-summary-push-time" hint="次日该时刻推送前一业务日汇总，需不早于业务日切点。">
+                    <Input
+                      id="wecom-summary-push-time"
+                      type="time"
+                      step={60}
+                      value={ruleEditing.pushTime}
+                      disabled={!canManage || ruleSaving}
+                      onChange={(event) => { setRuleEditing({ ...ruleEditing, pushTime: event.target.value }); setSummaryError(""); }}
+                    />
+                  </Field>
+                </div>
+                <label className="flex items-center gap-2 text-sm text-text-secondary">
+                  <Checkbox
+                    checked={ruleEditing.enabled}
+                    disabled={!canManage || ruleSaving}
+                    onChange={(event) => { setRuleEditing({ ...ruleEditing, enabled: event.target.checked }); setSummaryError(""); }}
+                  />
+                  启用此汇总规则
+                </label>
+                {canManage && <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                  <Button type="button" variant="primary" size="sm" disabled={ruleSaving} onClick={() => void saveRule()}>{ruleSaving ? "正在保存…" : "保存规则"}</Button>
+                  <Button type="button" size="sm" disabled={ruleSaving} onClick={() => { setRuleEditing(null); setSummaryError(""); }}>取消</Button>
+                </div>}
               </div>}
             </div>
           </ContentCard>

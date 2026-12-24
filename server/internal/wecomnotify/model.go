@@ -14,6 +14,7 @@ const (
 	EventTicketReopen  = "ticket_reopen"
 	EventTicketVoid    = "ticket_void"
 	EventTaskTerminate = "task_terminate"
+	EventSummary       = "summary"
 
 	MediaWeightCard = "weight_card"
 	MediaTicket     = "ticket"
@@ -98,11 +99,65 @@ type WeighCard struct {
 // stores the structured WeighCard; V1 facts with WeightCard are still read so
 // already queued legacy events remain deliverable.
 type Fact struct {
-	Version    int         `json:"version"`
-	WeightCard *PrintSheet `json:"weightCard,omitempty"`
-	WeighCard  *WeighCard  `json:"weighCard,omitempty"`
-	Ticket     *PrintSheet `json:"ticket,omitempty"`
-	Notice     *PrintSheet `json:"notice,omitempty"`
+	Version    int          `json:"version"`
+	WeightCard *PrintSheet  `json:"weightCard,omitempty"`
+	WeighCard  *WeighCard   `json:"weighCard,omitempty"`
+	Ticket     *PrintSheet  `json:"ticket,omitempty"`
+	Notice     *PrintSheet  `json:"notice,omitempty"`
+	Summary    *SummaryCard `json:"summary,omitempty"`
+}
+
+// SummaryRule is one scheduled weighing summary configuration. Business days
+// end at cutover_hour (Asia/Shanghai) and the completed day is pushed at
+// push_time on the following calendar day. A nil MaterialID covers all
+// materials.
+type SummaryRule struct {
+	ID           int64     `json:"id" gorm:"column:id"`
+	Name         string    `json:"name" gorm:"column:name"`
+	MaterialID   *int64    `json:"materialId" gorm:"column:material_id"`
+	MaterialName string    `json:"materialName" gorm:"column:material_name"`
+	CutoverHour  int       `json:"cutoverHour" gorm:"column:cutover_hour"`
+	PushTime     string    `json:"pushTime" gorm:"column:push_time"`
+	Enabled      bool      `json:"enabled" gorm:"column:enabled"`
+	Version      int64     `json:"version" gorm:"column:version"`
+	UpdateTime   time.Time `json:"updateTime" gorm:"column:update_time"`
+}
+
+// SummaryRuleInput is the admin save payload. ID=0 creates a rule; otherwise
+// the existing row is updated with optimistic version locking.
+type SummaryRuleInput struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	MaterialID  *int64 `json:"materialId"`
+	CutoverHour int    `json:"cutoverHour"`
+	PushTime    string `json:"pushTime"`
+	Enabled     bool   `json:"enabled"`
+	Version     int64  `json:"version"`
+}
+
+// SummaryParty is one counterparty's net weight inside a summary window.
+type SummaryParty struct {
+	Name          string `json:"name"`
+	Direction     string `json:"direction"`
+	TicketCount   int64  `json:"ticketCount"`
+	NetMilliTonne int64  `json:"netMilliTonne"`
+}
+
+// SummaryCard is the immutable statistics snapshot queued for one completed
+// business day and rendered as a WeCom markdown text message.
+type SummaryCard struct {
+	RuleName              string         `json:"ruleName"`
+	MaterialName          string         `json:"materialName"`
+	BusinessDate          string         `json:"businessDate"`
+	WindowStart           time.Time      `json:"windowStart"`
+	WindowEnd             time.Time      `json:"windowEnd"`
+	TicketCount           int64          `json:"ticketCount"`
+	NetMilliTonne         int64          `json:"netMilliTonne"`
+	InboundCount          int64          `json:"inboundCount"`
+	InboundNetMilliTonne  int64          `json:"inboundNetMilliTonne"`
+	OutboundCount         int64          `json:"outboundCount"`
+	OutboundNetMilliTonne int64          `json:"outboundNetMilliTonne"`
+	Parties               []SummaryParty `json:"parties,omitempty"`
 }
 
 // BotConfig is the persisted singleton configuration row.
@@ -312,6 +367,8 @@ func validMediaSequence(eventType string, media []Media) bool {
 		return len(media) == 1 && media[0].Position == 0 && media[0].Kind == MediaTicket
 	case EventTicketVoid, EventTaskTerminate:
 		return len(media) == 1 && media[0].Position == 0 && media[0].Kind == MediaNotice
+	case EventSummary:
+		return len(media) == 0
 	default:
 		return false
 	}

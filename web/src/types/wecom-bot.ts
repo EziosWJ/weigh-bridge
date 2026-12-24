@@ -81,6 +81,28 @@ export interface WecomBotConfig {
   updateTime?: string | null;
 }
 
+export interface WecomSummaryRule {
+  id: number;
+  name: string;
+  materialId: number | null;
+  materialName: string;
+  cutoverHour: number;
+  pushTime: string;
+  enabled: boolean;
+  version: number;
+  updateTime: string;
+}
+
+export interface WecomSummaryRuleInput {
+  id?: number;
+  name: string;
+  materialId: number | null;
+  cutoverHour: number;
+  pushTime: string;
+  enabled: boolean;
+  version?: number;
+}
+
 export interface WecomBotInput {
   enabled: boolean;
   botId: string;

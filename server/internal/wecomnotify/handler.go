@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 
 	"github.com/EziosWJ/weighbridge/server/internal/audit"
 	"github.com/EziosWJ/weighbridge/server/internal/auth"
@@ -30,6 +31,54 @@ func RegisterRoutes(router gin.IRouter, h *Handler) {
 	router.POST("/wecom-bot/reconnect", manage, h.reconnect)
 	router.GET("/wecom-bot/preview", view, h.preview)
 	router.POST("/wecom-bot/preview", view, h.previewBody)
+	router.GET("/wecom-bot/summary-rules", view, h.summaryRules)
+	router.POST("/wecom-bot/summary-rules", manage, h.saveSummaryRule)
+	router.DELETE("/wecom-bot/summary-rules/:id", manage, h.deleteSummaryRule)
+}
+
+func (h *Handler) summaryRules(c *gin.Context) {
+	if h.service == nil {
+		writeResult(c, nil, ErrUnavailable)
+		return
+	}
+	value, err := h.service.ListSummaryRules(c.Request.Context())
+	writeResult(c, value, err)
+}
+
+func (h *Handler) saveSummaryRule(c *gin.Context) {
+	if h.service == nil {
+		writeResult(c, nil, ErrUnavailable)
+		return
+	}
+	var input SummaryRuleInput
+	if c.ShouldBindJSON(&input) != nil {
+		writeResult(c, nil, ErrInvalid)
+		return
+	}
+	value, err := h.service.SaveSummaryRule(c.Request.Context(), input, requestEvent(c))
+	writeResult(c, value, err)
+}
+
+func (h *Handler) deleteSummaryRule(c *gin.Context) {
+	if h.service == nil {
+		writeResult(c, nil, ErrUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		writeResult(c, nil, ErrInvalid)
+		return
+	}
+	version, err := strconv.ParseInt(c.Query("version"), 10, 64)
+	if err != nil {
+		writeResult(c, nil, ErrInvalid)
+		return
+	}
+	if err := h.service.DeleteSummaryRule(c.Request.Context(), id, version, requestEvent(c)); err != nil {
+		writeResult(c, nil, err)
+		return
+	}
+	writeResult(c, gin.H{}, nil)
 }
 
 func (h *Handler) view(c *gin.Context) {

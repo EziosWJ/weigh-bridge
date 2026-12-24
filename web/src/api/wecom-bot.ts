@@ -4,6 +4,8 @@ import type {
   WecomBotInput,
   WecomPreviewInput,
   WecomPreviewResult,
+  WecomSummaryRule,
+  WecomSummaryRuleInput,
   WecomTestInput,
   WecomTestResult,
 } from "@/types/wecom-bot";
@@ -18,4 +20,7 @@ export const wecomBotApi = {
   reconnect: () => http.post<WecomBotConfig>(`${base}/reconnect`, {}),
   preview: (input: WecomPreviewInput, signal?: AbortSignal) =>
     http.post<WecomPreviewResult>(`${base}/preview`, input, { signal }),
+  summaryRules: () => http.get<WecomSummaryRule[]>(`${base}/summary-rules`),
+  saveSummaryRule: (input: WecomSummaryRuleInput) => http.post<WecomSummaryRule>(`${base}/summary-rules`, input),
+  deleteSummaryRule: (id: number, version: number) => http.delete(`${base}/summary-rules/${id}`, undefined, { query: { version } }),
 };

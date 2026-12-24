@@ -139,7 +139,7 @@ func (r *Repository) QueueStats(ctx context.Context) (QueueStats, error) {
 	return stats, err
 }
 
-const eventColumns = `id, event_key, event_type, group_key, site_code, task_id, ticket_id,
+const eventColumns = `id, event_key, event_type, group_key, site_code, COALESCE(task_id, 0) AS task_id, ticket_id,
 	task_no, ticket_no, plate, occurred_at, fact::text AS fact, status, attempts,
 	next_attempt_at, locked_by, lock_expires_at, last_error, sent_at, created_at, updated_at`
 
@@ -185,7 +185,7 @@ func (r *Repository) ClaimEvents(ctx context.Context, workerID string, now time.
 
 func prefixedEventColumns(alias string) string {
 	return alias + `.id, ` + alias + `.event_key, ` + alias + `.event_type, ` + alias + `.group_key, ` +
-		alias + `.site_code, ` + alias + `.task_id, ` + alias + `.ticket_id, ` +
+		alias + `.site_code, COALESCE(` + alias + `.task_id, 0) AS task_id, ` + alias + `.ticket_id, ` +
 		alias + `.task_no, ` + alias + `.ticket_no, ` + alias + `.plate, ` +
 		alias + `.occurred_at, ` + alias + `.fact::text AS fact, ` +
 		alias + `.status, ` + alias + `.attempts, ` + alias + `.next_attempt_at, ` + alias + `.locked_by, ` +

@@ -196,6 +196,10 @@ func (w *Worker) ProcessOnce(ctx context.Context) (int, error) {
 }
 
 func (w *Worker) processEvent(ctx context.Context, cfg BotConfig, plan weightTextPlan, textFormat bool, botID string, sender Sender, event Event) {
+	if event.EventType == EventSummary {
+		w.processSummaryEvent(ctx, cfg, sender, event)
+		return
+	}
 	media, err := w.store.LoadMedia(ctx, event.ID)
 	if err != nil {
 		w.releaseTemporary(ctx, event, fmt.Errorf("读取媒体失败: %w", err))
@@ -296,6 +300,35 @@ func (w *Worker) processEvent(ctx context.Context, cfg BotConfig, plan weightTex
 
 	if err := w.store.CompleteEvent(ctx, event.ID, w.cfg.WorkerID, w.cfg.Now().UTC()); err != nil {
 		w.cfg.Logger.Error("标记通知事件完成失败", "event_id", event.ID, "event_key", event.EventKey, "err", err)
+	}
+}
+
+// processSummaryEvent sends one scheduled summary text message. Summary
+// events carry no media rows; completion is recorded on the event row.
+func (w *Worker) processSummaryEvent(ctx context.Context, cfg BotConfig, sender Sender, event Event) {
+	var fact Fact
+	parsed := false
+	if err := parseFact(event, &fact, &parsed); err != nil {
+		w.failEvent(ctx, event, 0, "事件快照解析失败: "+err.Error())
+		return
+	}
+	if fact.Summary == nil {
+		w.failEvent(ctx, event, 0, "汇总事件缺少汇总内容")
+		return
+	}
+	if next, limited, err := w.rateLimitWait(ctx, cfg.ChatID, event); err != nil {
+		w.releaseTemporary(ctx, event, err)
+		return
+	} else if limited {
+		w.releaseRateLimited(ctx, event, next)
+		return
+	}
+	if err := sender.SendText(ctx, cfg.ChatID, RenderSummaryText(fact.Summary)); err != nil {
+		w.releaseTemporary(ctx, event, fmt.Errorf("发送汇总文字失败: %w", err))
+		return
+	}
+	if err := w.store.CompleteEvent(ctx, event.ID, w.cfg.WorkerID, w.cfg.Now().UTC()); err != nil {
+		w.cfg.Logger.Error("标记汇总通知事件完成失败", "event_id", event.ID, "event_key", event.EventKey, "err", err)
 	}
 }
 
